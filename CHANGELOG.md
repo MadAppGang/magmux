@@ -33,6 +33,12 @@ commit subjects and remain on the
   Code had not drawn the rest. The wait is skipped when typing stopped early
   or the terminal reset its stdin after the first byte; the reply then names
   the reset. `SendBudget` is unchanged.
+- **A window resized while magmux was still starting up is no longer
+  missed.** magmux asked for SIGWINCH only after the socket was open, so a
+  client could read the boot size and the window could change before the
+  signal was watched for. That signal was ignored and the size never
+  updated. magmux now subscribes before the socket opens, and the first
+  resize after startup is applied with the window's current size.
 
 ## [0.20.5] - 2026-11-28
 
