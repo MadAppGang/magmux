@@ -9,13 +9,13 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
-## [Unreleased]
+## [0.20.6] - 2026-12-02
 
 ### Fixed
 
 - **A gated send to Claude Code running under `NO_COLOR` no longer waits
-  forever on an empty input box.** Claude Code 2.1.334 under `NO_COLOR` (or
-  `FORCE_COLOR=0`) draws its `Try "…"` placeholder with no faint attribute,
+  forever on an empty input box.** Claude Code 2.1.334 under `NO_COLOR`,
+  `FORCE_COLOR=0` or `CI=true` draws its `Try "…"` placeholder with no faint attribute,
   so magmux read the placeholder as typed text and every send answered
   `busy`/`box_not_empty`. magmux now also recognises the placeholder by where
   Claude parks its cursor (at the start of the box text) together with the
@@ -30,7 +30,9 @@ commit subjects and remain on the
   waits for it too, to the readiness deadline (`readyTimeoutMs`). A box still
   behind at the deadline answers `text_mismatch` with no Enter and nothing
   retyped, and the detail says the box held the start of the text and Claude
-  Code had not drawn the rest. `SendBudget` is unchanged.
+  Code had not drawn the rest. The wait is skipped when typing stopped early
+  or the terminal reset its stdin after the first byte; the reply then names
+  the reset. `SendBudget` is unchanged.
 
 ## [0.20.5] - 2026-11-28
 
