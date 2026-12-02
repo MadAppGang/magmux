@@ -5,7 +5,7 @@ stages it passes through, and what counts as done. Everything this file points
 at is authority; nothing is copied in, because a copied fact goes stale in
 silence.
 
-verified: 2026-10-20 @ 1fb6377
+verified: 2026-12-03 @ 3508b52
 
 ## Authority
 
