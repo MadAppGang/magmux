@@ -9,7 +9,7 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
-## [Unreleased]
+## [0.20.7] - 2026-12-03
 
 ### Fixed
 
