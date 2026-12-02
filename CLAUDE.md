@@ -1349,6 +1349,25 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   sees old + new text and withholds Enter. `TestNoColorPlaceholderIsAnEmptyBox`,
   `TestNoColorTypedTextIsStillText`, `TestNoColorPlaceholderShapeWithTheCursorHome`,
   `TestCursorKnownChangesNoColourCapture`, `TestPlaceholderNeedsEveryCondition`.
+  **A third form needs no cursor: Claude's FAKE cursor** (2.1.334,
+  `s9-fakecursor`, `s10-fakecursor-typed`). Unless told to use the terminal's
+  cursor (`CLAUDE_CODE_ACCESSIBILITY`, the fullscreen TUI,
+  `CLAUDE_CODE_NATIVE_CURSOR`, or a server flag), Claude hides it for good and
+  draws its own as an INVERSE cell, which over an empty box is the
+  placeholder's first rune: `T` inverse, `ry "…"` faint. The faint filter kept
+  the `T`, and the hidden cursor rules `placeholderAt` out, so the box read
+  `T` and every send was `box_not_empty` (a fresh `HOME` hit it 3 of 3).
+  `rowWalk` records `Inverse` beside `Faint` (same length, trimmed together,
+  dimOnly walk only; the frame encoder is unchanged), and
+  `fakeCursorPlaceholder` empties a ONE-row box whose first rune after the
+  glyph is inverse and not a space and whose every other non-space rune is
+  faint, with at least one. Typed text fails it wherever the fake cursor sits:
+  after the text it is a trailing inverse space, at or inside the text the
+  runes around it are not faint (`typed-placeholder-shape-cursor-home` is the
+  control). Faint text with no inverse first rune is the faint filter's case,
+  unchanged. `TestFakeCursorPlaceholderIsAnEmptyBox`,
+  `TestFakeCursorTypedTextIsStillText`, `TestFakeCursorTypedTextIsStillRefused`,
+  `TestNativeCursorPlaceholdersStillAccepted`, `TestFakeCursorPlaceholderRule`.
 
 - **`send`'s Budget hook is a pure lookup.** It runs before the op on every
   transport, so a pane-less send resolves its pane with `peekTargetPane` (no

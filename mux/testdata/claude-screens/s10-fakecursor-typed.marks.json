@@ -1,0 +1,68 @@
+[
+  {
+    "label": "idle-placeholder",
+    "offset": 3202,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 7
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · API Usage Billing\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────\n  * Haiku | $0.00 | 0s | 󰍛 396M | ░░░░░░ 0% | ▄▄▄▄▄▄▄▄▄- 5h:0%  7d:97%  ↻2d17h\n  ⏵⏵ auto mode on (shift+tab to cycle)\n                                                                        Not logged in · run /login"
+  },
+  {
+    "label": "typed-placeholder-shape",
+    "offset": 3293,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 27,
+      "y": 7
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · API Usage Billing\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"refactor <filepath>\"\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  * Haiku | $0.00 | 0s | 󰍛 396M | ░░░░░░ 0% | ▄▄▄▄▄▄▄▄▄- 5h:0%  7d:97%  ↻2d17h\n  ⏵⏵ auto mode on (shift+tab to cycle)\n                                                                        Not logged in · run /login"
+  },
+  {
+    "label": "typed-placeholder-shape-cursor-home",
+    "offset": 3348,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 7
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · API Usage Billing\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"refactor <filepath>\"\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  * Haiku | $0.00 | 0s | 󰍛 396M | ░░░░░░ 0% | ▄▄▄▄▄▄▄▄▄- 5h:0%  7d:97%  ↻2d17h\n  ⏵⏵ auto mode on (shift+tab to cycle)\n                                                                        Not logged in · run /login"
+  },
+  {
+    "label": "cleared",
+    "offset": 3519,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 7
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · API Usage Billing\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────\n  * Haiku | $0.00 | 0s | 󰍛 396M | ░░░░░░ 0% | ▄▄▄▄▄▄▄▄▄- 5h:0%  7d:97%  ↻2d17h\n  ⏵⏵ auto mode on (shift+tab to cycle)\n                                                                        Not logged in · run /login\n                                                                      ctrl+y to paste deleted text"
+  },
+  {
+    "label": "typed",
+    "offset": 3605,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 24,
+      "y": 7
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · API Usage Billing\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ say only the word PONG\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  * Haiku | $0.00 | 0s | 󰍛 396M | ░░░░░░ 0% | ▄▄▄▄▄▄▄▄▄- 5h:0%  7d:97%  ↻2d17h\n  ⏵⏵ auto mode on (shift+tab to cycle)\n                                                                        Not logged in · run /login\n                                                                      ctrl+y to paste deleted text"
+  },
+  {
+    "label": "typed-cursor-inside",
+    "offset": 3815,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 20,
+      "y": 7
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · API Usage Billing\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ say only the word PONG\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  * Haiku | $0.00 | 0s | 󰍛 396M | ░░░░░░ 0% | ▄▄▄▄▄▄▄▄▄- 5h:0%  7d:97%  ↻2d17h\n  ⏵⏵ auto mode on (shift+tab to cycle)\n                                                                        Not logged in · run /login\n                                                                      ctrl+y to paste deleted text"
+  }
+]

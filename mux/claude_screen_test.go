@@ -196,7 +196,7 @@ func promptKeys(ps []promptEntry) []string {
 // capture call and the byte offset being taken.
 func TestClaudeCapturesReplayFaithfully(t *testing.T) {
 	norm := func(s string) string { return strings.TrimRight(strings.ReplaceAll(s, "\u00a0", " "), " ") }
-	for _, sc := range []string{"s1-box-history", "s2-permission", "s3-paste", "s4-midturn", "s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor"} {
+	for _, sc := range []string{"s1-box-history", "s2-permission", "s3-paste", "s4-midturn", "s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor", "s9-fakecursor", "s10-fakecursor-typed"} {
 		for _, m := range loadClaudeMarks(t, sc) {
 			got := strings.Split(replayClaude(t, sc, m.Offset, m.Rows, m.Cols).capture(0, false).Text, "\n")
 			want := strings.Split(m.Text, "\n")
@@ -231,14 +231,15 @@ func TestDerivedFramesAreFrameEnds(t *testing.T) {
 
 // ── tailRows ────────────────────────────────────────────────────────────────
 
-// TestTailRowsFaintIsPerRune: one flag per emitted rune, on every row of every
-// capture, and the placeholder's runes are the faint ones.
+// TestTailRowsFaintIsPerRune: one faint and one inverse flag per emitted rune,
+// on every row of every capture, and the placeholder's runes are the faint
+// ones.
 func TestTailRowsFaintIsPerRune(t *testing.T) {
-	for _, sc := range []string{"s1-box-history", "s2-permission", "s3-paste", "s4-midturn", "s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor"} {
+	for _, sc := range []string{"s1-box-history", "s2-permission", "s3-paste", "s4-midturn", "s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor", "s9-fakecursor", "s10-fakecursor-typed"} {
 		for _, m := range loadClaudeMarks(t, sc) {
 			for i, r := range replayClaude(t, sc, m.Offset, m.Rows, m.Cols).tailRows(0) {
-				if n := utf8.RuneCountInString(r.Text); n != len(r.Faint) {
-					t.Fatalf("%s/%s row %d: %d runes, %d faint flags: %q", sc, m.Label, i, n, len(r.Faint), r.Text)
+				if n := utf8.RuneCountInString(r.Text); n != len(r.Faint) || n != len(r.Inverse) {
+					t.Fatalf("%s/%s row %d: %d runes, %d faint flags, %d inverse flags: %q", sc, m.Label, i, n, len(r.Faint), len(r.Inverse), r.Text)
 				}
 			}
 		}
