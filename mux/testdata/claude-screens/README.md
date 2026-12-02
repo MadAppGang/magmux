@@ -48,6 +48,46 @@ box text's first column for a placeholder, and after the text for typed text.
 | `after-turn` | the turn finished, the box empty |
 | `after-turn-late` | a second read of the idle screen a moment later; Claude wrote no new bytes, so its offset is `after-turn`'s |
 
+## `s9-fakecursor.raw` + `s9-fakecursor.marks.json`: Claude Code 2.1.334, its own cursor
+
+Recorded 2026-12-03. Claude Code 2.1.334 ran in a benchmark harness's sandboxed `HOME` (a
+fresh home, no settings, no cursor flag), 120x24, on macOS, inside a headless magmux pane
+whose gated send was refused on this screen. Same format as the `s8` files (with `cursor`).
+
+Without a native cursor Claude hides the terminal's (`ESC[?25l`, never shown again) and
+draws its own as an INVERSE (SGR 7) cell. Over an empty box that cell is the placeholder's
+first rune: the placeholder is drawn as `ESC[7mT ESC[27m ESC[2mry …`, the `T` inverse and
+not faint, the rest faint. The faint filter alone keeps the `T`. The marks' `cursor` is
+magmux's cursor position and ignores the hidden state; the screen reader sees the cursor
+as unknown.
+
+| mark | what it holds |
+|---|---|
+| `idle-placeholder` | the empty box with the placeholder `Try "how does <filepath> work?"`, first rune inverse, rest faint, cursor hidden: the screen the send was refused on |
+| `refused` | the end of the capture: the same box after the refusal |
+
+Scrubbed before commit, same length: the sandbox temp directory's random part (`XXXX…`
+under `/private/var/folders/xx/`) and a time zone.
+
+## `s10-fakecursor-typed.raw` + `s10-fakecursor-typed.marks.json`: the fake cursor over typed text
+
+Recorded 2026-12-03. Claude Code 2.1.334 ran locally with `CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1`
+and settings `{"tui":"default","editorMode":"normal"}`, 100x39, on macOS, inside a headless
+magmux pane. The fake cursor is on; the placeholder is NOT shown (hidden by usage
+history), so an empty box is an inverse space. Same format as `s9`, and its `cursor`
+fields ignore the hidden state the same way.
+
+| mark | what it holds |
+|---|---|
+| `idle-placeholder` | the empty box after boot: an inverse space, no placeholder (the label is the scenario's name for the moment, not a description of the box) |
+| `typed-placeholder-shape` | the literal text `Try "refactor <filepath>"` typed, the inverse space after it |
+| `typed-placeholder-shape-cursor-home` | the same text with ctrl-a: the `T` is inverse and the rest is NOT faint, the one typed screen closest to a placeholder |
+| `cleared` | the box cleared again |
+| `typed` | `say only the word PONG` typed |
+| `typed-cursor-inside` | the same text with the cursor moved left 4: an inverse rune inside the text |
+
+Scrubbed before commit, same length: `-Users-<name>-` → `-Users-user-`.
+
 Derived frames (offsets with no mark, named in `claude_screen_test.go`): Claude ends every
 frame with `ESC[?25h`, so a prefix ending there is a complete frame.
 `TestDerivedFramesAreFrameEnds` pins each offset.

@@ -9,6 +9,25 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **A gated send to Claude Code drawing its own cursor no longer waits
+  forever on an empty input box.** Unless it is told to use the terminal's
+  cursor, Claude Code 2.1.334 hides it and draws its own as an inverse cell.
+  Over an empty box that cell is the placeholder's first rune, so the
+  placeholder is drawn as one inverse letter followed by faint text. magmux
+  dropped the faint part and kept the letter, read the box as holding `T`,
+  and every send answered `busy`/`box_not_empty`. A fresh `HOME` with no
+  settings is enough to hit it. magmux now records the inverse attribute
+  beside the faint one and reads a one-row box whose first rune is inverse
+  and whose other visible runes are all faint as the empty placeholder. Typed
+  text is unaffected wherever the cursor sits: after the text, at its start,
+  or inside it. The one exception is a single typed character with the cursor
+  on it and faint text drawn after it; that box reads as empty, and the
+  pre-Enter check then withholds Enter, so nothing is submitted.
+
 ## [0.20.6] - 2026-12-02
 
 ### Fixed

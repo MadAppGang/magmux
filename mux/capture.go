@@ -97,6 +97,7 @@ func rowWalk(row []Cell, x0, x1 int, st *rowStyle) string {
 			case st == nil:
 			case st.dimOnly:
 				st.dim = append(st.dim, cell.Attr&AttrDim != 0)
+				st.inv = append(st.inv, cell.Attr&AttrReverse != 0)
 			case cell.Wide:
 				st.wide = append(st.wide, n)
 			}
@@ -113,8 +114,10 @@ func rowWalk(row []Cell, x0, x1 int, st *rowStyle) string {
 	text := strings.TrimRight(line.String(), " ")
 	if st != nil && st.dimOnly {
 		// The flags are trimmed in the same step as the text: every trimmed byte
-		// is one ASCII space, i.e. one rune and one flag.
-		st.dim = st.dim[:len(st.dim)-(line.Len()-len(text))]
+		// is one ASCII space, i.e. one rune and one flag of each kind.
+		trimmed := line.Len() - len(text)
+		st.dim = st.dim[:len(st.dim)-trimmed]
+		st.inv = st.inv[:len(st.inv)-trimmed]
 	}
 	return text
 }
@@ -237,15 +240,21 @@ func (p *Pane) captureAt(offset, lastN int, stripBlankTail bool) PaneCapture {
 // rune is FAINT (SGR 2). The Claude screen reader needs the second half
 // because Claude draws its input-box placeholders (`Try "…"`, `Press up to
 // edit queued messages`) and its queued-message hint in faint text, and a
-// placeholder read as typed text is a box that never looks empty.
+// placeholder read as typed text is a box that never looks empty. Inverse
+// (SGR 7) is recorded beside it for the same reader: without a native cursor
+// Claude draws its own as an inverse cell, over a placeholder's first rune
+// included (fakeCursorPlaceholder).
 //
-// len(Faint) == utf8.RuneCountInString(Text), by construction: the flags are
-// recorded inside rowWalk, one per emitted rune, and right-trimmed together
-// with the text. There is no column → rune mapping anywhere, so none can
-// overrun on a wide character.
+// len(Faint) == len(Inverse) == utf8.RuneCountInString(Text) for every row
+// tailView builds, by construction: the flags are recorded inside rowWalk, one
+// per emitted rune, and right-trimmed together with the text. There is no
+// column → rune mapping anywhere, so none can overrun on a wide character. A
+// row built by hand may leave Inverse nil; every reader treats a missing flag
+// as false.
 type styledRow struct {
-	Text  string
-	Faint []bool
+	Text    string
+	Faint   []bool
+	Inverse []bool
 }
 
 // tailView is what one locked read of a pane hands a screen reader: the rows,
@@ -306,7 +315,7 @@ func (p *Pane) tailView(n int) tailView {
 		}
 		st := rowStyle{dimOnly: true}
 		text := rowWalk(row, 0, s.cols-1, &st)
-		out.Rows = append(out.Rows, styledRow{Text: text, Faint: st.dim})
+		out.Rows = append(out.Rows, styledRow{Text: text, Faint: st.dim, Inverse: st.inv})
 	}
 	return out
 }

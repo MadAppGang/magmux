@@ -1,0 +1,24 @@
+[
+  {
+    "label": "idle-placeholder",
+    "offset": 2034,
+    "cols": 120,
+    "rows": 24,
+    "cursor": {
+      "x": 2,
+      "y": 11
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Sonnet 5.5 · Claude API\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/madbench-3745243818/work\n\n⚠ Cross-session messaging is off: its socket directory could not be set up · restart with --debug-file <path> to write a\n  debug log explaining why\n\n  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with\n  /model.\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"how does <filepath> work?\"\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents                                      ◐ medium · /effort"
+  },
+  {
+    "label": "refused",
+    "offset": 2528,
+    "cols": 120,
+    "rows": 24,
+    "cursor": {
+      "x": 2,
+      "y": 11
+    },
+    "text": " ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Sonnet 5.5 · Claude API\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/madbench-3745243818/work\n\n⚠ Cross-session messaging is off: its socket directory could not be set up · restart with --debug-file <path> to write a\n  debug log explaining why\n\n  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with\n  /model.\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"how does <filepath> work?\"\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  madbench\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+  }
+]

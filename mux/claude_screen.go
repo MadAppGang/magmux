@@ -19,6 +19,11 @@ package mux
 //     is excluded by name, not by attribute. Under NO_COLOR (2.1.334, s8) the
 //     placeholder carries no attribute at all, and the parked cursor plus the
 //     placeholder's shape is what tells it from text (placeholderAt).
+//   - Without a native cursor (2.1.334, s9, s10) Claude hides the terminal's
+//     cursor and draws its own as an INVERSE cell, so a placeholder's first
+//     rune is inverse rather than faint and the rest faint; that shape is the
+//     placeholder (fakeCursorPlaceholder). Typed text keeps the inverse cell
+//     after it, or at or inside it with the text around it not faint.
 
 import (
 	"regexp"
@@ -391,6 +396,59 @@ func placeholderAt(text string, cur viewCursor, top, bottom, skip int) bool {
 	return text == queuedBoxPlaceholder || placeholderRe.MatchString(text)
 }
 
+// fakeCursorPlaceholder reports whether a one-row box is Claude Code's
+// placeholder drawn under its OWN cursor.
+//
+// Unless it is told to use the terminal's cursor, Claude Code hides it
+// (DECTCEM, never shown again) and draws a cursor of its own as an INVERSE
+// cell. Over an empty box that cell is the placeholder's first rune: the
+// placeholder is drawn as that rune inverse and the rest faint. The faint
+// filter drops the rest and keeps the inverse rune, so without this rule the
+// empty box reads as one letter of text; and the cursor is hidden, so
+// placeholderAt cannot apply.
+//
+// The rule is a conjunction over the prompt row: the box is one row, the
+// first rune after the prompt glyph (index skip) is inverse and not a space,
+// and every other non-space rune after it is faint, of which there is at
+// least one. Typed text, which Claude draws unattributed, fails it in every
+// position the cursor can take: after the text the inverse cell is a trailing
+// space; at or inside the text the inverse rune is followed by text that is
+// not faint. Faint runes without an inverse first rune are left to the faint
+// filter exactly as before.
+//
+// The shape of the faint text is deliberately NOT checked: Claude's suggested
+// next prompt fills an empty box with arbitrary faint text, and it is drawn
+// under the same cursor.
+//
+// One typed box is indistinguishable from a placeholder: a single typed rune
+// with the cursor moved onto it and faint text Claude draws after it on the
+// same row. It is read as EMPTY. That fails safe, as placeholderAt's one
+// ambiguous screen does: the pre-Enter verify sees the old rune plus the new
+// text, never what was typed, so Enter is withheld and nothing is submitted.
+func fakeCursorPlaceholder(r styledRow, top, bottom, skip int) bool {
+	if bottom != top+2 {
+		return false
+	}
+	faintRest := false
+	i := 0
+	for _, c := range r.Text {
+		switch {
+		case i < skip:
+		case i == skip:
+			if unicode.IsSpace(c) || i >= len(r.Inverse) || !r.Inverse[i] {
+				return false
+			}
+		case unicode.IsSpace(c):
+		case i >= len(r.Faint) || !r.Faint[i]:
+			return false
+		default:
+			faintRest = true
+		}
+		i++
+	}
+	return faintRest
+}
+
 func parseClaudeRows(rows []styledRow, cols int, cur viewCursor) claudeScreen {
 	var sc claudeScreen
 	top, bottom, ok := findBox(rows, cols)
@@ -399,7 +457,7 @@ func parseClaudeRows(rows []styledRow, cols int, cur viewCursor) claudeScreen {
 		skip, shell, _ := promptRowStart(rows[top+1])
 		sc.BoxShell = shell
 		sc.BoxText = joinRows(rows[top+1], skip, rows[top+2:bottom])
-		if placeholderAt(sc.BoxText, cur, top, bottom, skip) {
+		if placeholderAt(sc.BoxText, cur, top, bottom, skip) || fakeCursorPlaceholder(rows[top+1], top, bottom, skip) {
 			sc.BoxText = ""
 		}
 		sc.BoxKey = inputKey(sc.BoxText)
