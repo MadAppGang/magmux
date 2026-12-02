@@ -16,7 +16,9 @@ package mux
 //     history entries' `❯` followed by an ordinary space. Both are accepted.
 //   - Claude's placeholders (`Try "…"`, `Press up to edit queued messages`) are
 //     SGR 2 faint; the queued-message hint is NOT faint (a grey colour), so it
-//     is excluded by name, not by attribute.
+//     is excluded by name, not by attribute. Under NO_COLOR (2.1.334, s8) the
+//     placeholder carries no attribute at all, and the parked cursor plus the
+//     placeholder's shape is what tells it from text (placeholderAt).
 
 import (
 	"regexp"
@@ -340,9 +342,56 @@ func joinRows(first styledRow, firstSkip int, rest []styledRow) string {
 	return strings.TrimRight(strings.Join(parts, "\n"), "\n")
 }
 
-// parseClaudeScreen reads one screen. cols is the pane width the rows were laid
-// out at (the rule threshold depends on it).
+// parseClaudeScreen reads one screen with the cursor UNKNOWN. cols is the pane
+// width the rows were laid out at (the rule threshold depends on it). Without a
+// cursor, a placeholder Claude drew with no faint attribute reads as text
+// (placeholderAt).
 func parseClaudeScreen(rows []styledRow, cols int) claudeScreen {
+	return parseClaudeRows(rows, cols, viewCursor{})
+}
+
+// parseClaudeView reads one locked read of a pane, its cursor included. Every
+// production reader of a live pane's box goes through it.
+func parseClaudeView(v tailView) claudeScreen {
+	return parseClaudeRows(v.Rows, v.Cols, v.Cursor)
+}
+
+// placeholderRe is the shape of Claude Code's empty-box suggestion.
+var placeholderRe = regexp.MustCompile(`^Try ".*"$`)
+
+// queuedBoxPlaceholder is the box's placeholder while prompts are queued.
+const queuedBoxPlaceholder = "Press up to edit queued messages"
+
+// placeholderAt reports whether a box's text, as left by the faint filter, is
+// Claude Code's placeholder rather than typed text.
+//
+// The faint attribute is the first signal, and the only one when the cursor is
+// unknown. Under NO_COLOR (and FORCE_COLOR=0) Claude draws the placeholder with
+// no SGR attribute at all, so its runes survive visibleText. What Claude draws
+// in every mode is its cursor: parked at the box text's FIRST column for a
+// placeholder, after the text for typed text. So the rule is a conjunction: the
+// cursor is known and sits on the prompt row at the column the text starts, the
+// box is one row (a placeholder is truncated with an ellipsis, never wrapped),
+// and the text has a placeholder's exact shape. The cursor alone is not enough
+// (a one-rune box in vim NORMAL mode has its cursor there too), and the shape
+// alone is not either (a typed `Try "x"` is real text).
+//
+// One typed screen is indistinguishable from a placeholder: text of exactly a
+// placeholder's shape with the cursor moved to its start (Home). It is read as
+// EMPTY. That fails safe: readiness lets a send type into it, and the
+// pre-Enter verify then sees the old text plus the new, never what was typed,
+// so Enter is withheld and the send reports a mismatch. Nothing is submitted.
+//
+// skip is the prompt glyph's width in runes, and so the text's first cell
+// column: both glyphs (`❯`, `!`) and the NBSP after them are one column wide.
+func placeholderAt(text string, cur viewCursor, top, bottom, skip int) bool {
+	if !cur.Known || cur.Row != top+1 || cur.Col != skip || bottom != top+2 {
+		return false
+	}
+	return text == queuedBoxPlaceholder || placeholderRe.MatchString(text)
+}
+
+func parseClaudeRows(rows []styledRow, cols int, cur viewCursor) claudeScreen {
 	var sc claudeScreen
 	top, bottom, ok := findBox(rows, cols)
 	if ok {
@@ -350,6 +399,9 @@ func parseClaudeScreen(rows []styledRow, cols int) claudeScreen {
 		skip, shell, _ := promptRowStart(rows[top+1])
 		sc.BoxShell = shell
 		sc.BoxText = joinRows(rows[top+1], skip, rows[top+2:bottom])
+		if placeholderAt(sc.BoxText, cur, top, bottom, skip) {
+			sc.BoxText = ""
+		}
 		sc.BoxKey = inputKey(sc.BoxText)
 		sc.BoxPastes = pasteNs(sc.BoxText)
 		for _, r := range rows[bottom+1:] {

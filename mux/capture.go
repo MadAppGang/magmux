@@ -256,6 +256,19 @@ type tailView struct {
 	Rows         []styledRow
 	Cols         int
 	BracketPaste bool
+	// Cursor is where the child parked its cursor, read in the same critical
+	// section as the rows.
+	Cursor viewCursor
+}
+
+// viewCursor is the cursor of one tailView. Row indexes the view's Rows and
+// Col is the cell column. Known is false when the pane has no screen, the
+// child hid the cursor (DECTCEM, which Claude Code does while it draws a
+// frame), or the cursor sits above the rows the view returned; a reader must
+// then treat the cursor as unknown, never as row 0 column 0.
+type viewCursor struct {
+	Row, Col int
+	Known    bool
 }
 
 // tailRows copies the LIVE screen's last n rows (n <= 0: every row). Offset 0,
@@ -280,6 +293,9 @@ func (p *Pane) tailView(n int) tailView {
 	start := 0
 	if n > 0 && n < s.rows {
 		start = s.rows - n
+	}
+	if !p.curHidden && s.curY >= start && s.curY < s.rows {
+		out.Cursor = viewCursor{Row: s.curY - start, Col: s.curX, Known: true}
 	}
 	out.Rows = make([]styledRow, 0, s.rows-start)
 	for i := start; i < s.rows; i++ {

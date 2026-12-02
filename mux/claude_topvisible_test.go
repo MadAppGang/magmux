@@ -14,7 +14,7 @@ import (
 
 var claudeCaptureScenarios = []string{
 	"s1-box-history", "s2-permission", "s3-paste", "s4-midturn",
-	"s5-insert-plan", "s6-markdown", "s7-bashmode",
+	"s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor",
 }
 
 // TestTopVisibleOnRealCaptures: on a real screen the top of the conversation

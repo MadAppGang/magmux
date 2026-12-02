@@ -407,7 +407,7 @@ func (c *ClaudeCodeController) readiness(now time.Time, q ReadinessQuery, demand
 	}
 
 	v := c.pane.tailView(0)
-	sc := parseClaudeScreen(v.Rows, v.Cols)
+	sc := parseClaudeView(v)
 	if sc.BoxVisible {
 		c.boxSince.CompareAndSwap(0, now.UnixNano())
 	} else {
@@ -533,7 +533,7 @@ func (c *ClaudeCodeController) InputAccepted(b AcceptBaseline) AcceptVerdict {
 	if l := c.prompts.Load(); l != nil {
 		marks = l.marks
 	}
-	return acceptVerdict(parseClaudeScreen(v.Rows, v.Cols), b, marks)
+	return acceptVerdict(parseClaudeView(v), b, marks)
 }
 
 // judgeBox is the pre-submit verify on one parsed screen.

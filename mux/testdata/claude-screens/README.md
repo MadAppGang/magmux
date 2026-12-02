@@ -27,6 +27,27 @@ Scrubbed before commit, same length so every offset still holds: the session id
 (`session_01` + 22 chars → `X`s), `/Users/<name>/` → `/Users/user/` and `-Users-<name>-` →
 `-Users-user-`.
 
+## `s8-nocolor.raw` + `s8-nocolor.marks.json`: Claude Code 2.1.334 under NO_COLOR
+
+Recorded 2026-12-02. Claude ran as `NO_COLOR=1 script -q -t 0 <raw> claude --model haiku`
+inside a headless magmux 0.20.5 pane, 100x39, on macOS, with vim editing mode on (the
+`-- INSERT --` footer). Same format as the `s*` files above, scrubbed the same way, plus a
+`cursor` (`{x, y}`) on each mark: where Claude parked its visible cursor.
+
+Under NO_COLOR the placeholder `Try "…"` carries NO SGR attribute: not one rune of it is
+faint, so the faint filter cannot tell it from typed text. Claude parks the cursor at the
+box text's first column for a placeholder, and after the text for typed text.
+
+| mark | what it holds |
+|---|---|
+| `idle-placeholder` | the empty box after boot, showing the placeholder `Try "create a util logging.py that…"` |
+| `typed-placeholder-shape` | the literal text `Try "refactor <filepath>"` typed into the box, cursor after it |
+| `typed-placeholder-shape-cursor-home` | the same typed text with Home pressed: the one screen identical to a placeholder (same text, cursor at the first column, no attribute) |
+| `cleared` | the box cleared again, the placeholder back |
+| `typed` | `say only the word PONG` typed |
+| `after-turn` | the turn finished, the box empty |
+| `after-turn-late` | a second read of the idle screen a moment later; Claude wrote no new bytes, so its offset is `after-turn`'s |
+
 Derived frames (offsets with no mark, named in `claude_screen_test.go`): Claude ends every
 frame with `ESC[?25h`, so a prefix ending there is a complete frame.
 `TestDerivedFramesAreFrameEnds` pins each offset.

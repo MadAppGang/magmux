@@ -1333,6 +1333,23 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   `TestBashModeSendVerifiedAndAccepted`, `TestBashModeMismatchStillRefused`,
   `TestShellEntryMatchesOnlyAShellSend`, `TestBashModeCollapsedPasteIsConfirmed`.
 
+- **The placeholder is recognised by the faint attribute, or by the CURSOR
+  plus its shape, and the second only when the cursor is known.** Under
+  NO_COLOR (2.1.334, `s8-nocolor`) Claude draws `Try "…"` with no SGR, so the
+  faint filter keeps it. `tailView` carries the cursor (`viewCursor`) from the
+  same `p.mu` read as the rows; it is unknown when the cursor is hidden
+  (DECTCEM, Claude hides it mid-frame) or outside the tail. `placeholderAt`
+  empties the box only for the conjunction: cursor known, on the `❯`/`!` row
+  at the text's first column, a one-row box, and text exactly `Try "…"` or
+  `Press up to edit queued messages`. `parseClaudeScreen(rows, cols)` is the
+  cursor-UNKNOWN entry and reads such a placeholder as text; the two
+  production readers (readiness and `InputAccepted`) use `parseClaudeView`.
+  Typed text of exactly a placeholder's shape with the cursor moved Home is
+  indistinguishable and reads EMPTY; that fails safe, because the verify then
+  sees old + new text and withholds Enter. `TestNoColorPlaceholderIsAnEmptyBox`,
+  `TestNoColorTypedTextIsStillText`, `TestNoColorPlaceholderShapeWithTheCursorHome`,
+  `TestCursorKnownChangesNoColourCapture`, `TestPlaceholderNeedsEveryCondition`.
+
 - **`send`'s Budget hook is a pure lookup.** It runs before the op on every
   transport, so a pane-less send resolves its pane with `peekTargetPane` (no
   refusal note); the op's own `targetPane` files the one refusal.
@@ -1460,9 +1477,10 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   holds 96 of 48`). `settleBox` reads the box every `SendVerifyStep` (40 ms),
   each read a synchronous `CheckBox` (termios sample + fresh screen), until it
   VERIFIES; or until its content (`BoxCheck.Box`, verdict, detail) has been
-  unchanged for `SendVerifySettle` (1 s) and still mismatches; or until
-  `SendVerifyMax` (3 s) after the first ready read, capped by the readiness
-  deadline. A not-ready read restarts the stability clock. **The verify has
+  unchanged for `SendVerifySettle` (1 s) and still mismatches (except a
+  BEHIND box, which is waited to the deadline: see the bullet after this
+  one); or until `SendVerifyMax` (3 s) after the first ready read, capped by
+  the readiness deadline. A not-ready read restarts the stability clock. **The verify has
   its OWN minimum window, `SendVerifyMin` (1.2 s from the verify's start),
   which the readiness deadline never cuts** (r4 M2): `settleBox` lifts its
   local deadline to that floor, so a send that became ready in the deadline's
@@ -1484,6 +1502,31 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   `TestSmallReadyTimeoutStillWaitsForTheDraw`,
   `TestReadyAtTheDeadlineStillWaitsForTheDraw`,
   `TestREQ4_RenderLagIsWaitedForNotRetyped`.
+
+- **The final verify waits a BEHIND box to the deadline, unless typing
+  stopped or the terminal reset since the first byte.** A box holding the
+  start of what was written — more than `held` (what it held at the first
+  byte: `expectBox`, or nothing), less than all of it, by `boxBehind`, the ONE
+  definition — is a reader that has not taken the last write yet, not a
+  mismatch. `settleBox` starts no settle clock and no verify window for it and
+  reads every `SendVerifyStep` to the readiness deadline (floored at
+  `SendVerifyMin`, so `SendBudget` already counts it). That applies to a
+  SINGLE-write send too: a box holding part of one write is waited for, so a
+  tail Claude dropped costs the whole deadline before the answer. Still
+  behind there: `text_mismatch`, typed once, no Enter, `boxEmpty:false`, and
+  the detail says the box held the start of the text and Claude Code had not
+  drawn the rest by the deadline. Two cases are NOT waited for. A send whose
+  typing stopped (the rest was never written). And a box behind once any read
+  since the first byte saw `TermiosChanged`, because `resumeTyping` stops on
+  a terminal reset and the final verify matches it: the box settles like any
+  mismatch (`verifySettle` unchanged) and the detail names the reset
+  (`behindReset`). A box equal to `held` (empty included) is NOT behind, so
+  every empty-box path and its detail are unchanged. Before this, a reader
+  stalled on the LAST write (claudish bench) was reported a mismatch 1 s
+  after the box stopped changing, while the same box between writes was
+  waited for. `TestAReaderThatStallsOnTheLastWriteIsWaitedFor`,
+  `TestAReaderStillBehindAtTheDeadlineIsAMismatch`,
+  `TestABehindBoxAfterATerminalResetIsNotWaitedFor`.
 
 - **An emptied box is NEVER retyped, and nothing writes a clear.** A gated
   send types its text ONCE. An empty box does not prove Claude Code read the
