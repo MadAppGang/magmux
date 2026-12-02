@@ -1,0 +1,79 @@
+[
+  {
+    "label": "idle-placeholder",
+    "offset": 1990,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                          0 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"create a util logging.py that…\"\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.00 | 0s | 󰍛 420M | ░░░░░░ 0% | █▄▄▄▄▄---- 5h:14% ↻4h33m 7d:64% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "typed-placeholder-shape",
+    "offset": 2108,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 27,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                          0 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"refactor <filepath>\"\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.00 | 0s | 󰍛 420M | ░░░░░░ 0% | █▄▄▄▄▄---- 5h:14% ↻4h33m 7d:64% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "typed-placeholder-shape-cursor-home",
+    "offset": 2127,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                          0 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"refactor <filepath>\"\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.00 | 0s | 󰍛 420M | ░░░░░░ 0% | █▄▄▄▄▄---- 5h:14% ↻4h33m 7d:64% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "cleared",
+    "offset": 2214,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                          0 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Try \"create a util logging.py that…\"\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.00 | 0s | 󰍛 420M | ░░░░░░ 0% | █▄▄▄▄▄---- 5h:14% ↻4h33m 7d:64% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "typed",
+    "offset": 2285,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 24,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                          0 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ say only the word PONG\n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.00 | 0s | 󰍛 420M | ░░░░░░ 0% | █▄▄▄▄▄---- 5h:14% ↻4h33m 7d:64% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "after-turn",
+    "offset": 3159,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n❯ say only the word PONG\n\n⏺ PONG\n\n✻ Brewed for 1s · done 6:37 pm\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                      50415 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.01 | 20s | 󰍛 484M | ░░░░░░ 5% | █▄▄▄▄▄---- 5h:15% ↻4h32m 7d:63% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "after-turn-late",
+    "offset": 3159,
+    "cols": 100,
+    "rows": 39,
+    "cursor": {
+      "x": 2,
+      "y": 34
+    },
+    "text": "\n ▐▛███▛█   Claude Code v2.1.334\n▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra\n ▝▝   ▝▝   /…/-Users-user-mag-magmux/f8ddae14-713c-4469-b123-57ca84eeb115/scratchpad/work · /rc\n\n⚠ 1 MCP server needs authentication · run /mcp\n\n❯ say only the word PONG\n\n⏺ PONG\n\n✻ Brewed for 1s · done 6:37 pm\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                      50415 tokens\n────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker · restart with CLAUDE_C…\n  * Haiku |  I  | $0.01 | 20s | 󰍛 484M | ░░░░░░ 5% | █▄▄▄▄▄---- 5h:15% ↻4h32m 7d:63% ↻5d6h\n  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle)"
+  }
+]

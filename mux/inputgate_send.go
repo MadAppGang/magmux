@@ -968,7 +968,10 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 		// expanded in history, so the SENT key is what confirms them (phase 3).
 		expect.Exact = prefix + d.text + string(exactKeys)
 	}
-	settle, ok := d.settleBox(ctx, expect, deadline, wrote, rep, &waitedPre, fail, func() {
+	// held is what the box held at the first byte. A send whose typing
+	// stopped never wrote the rest, so a box behind it is not a reader
+	// catching up and is not waited for.
+	settle, ok := d.settleBox(ctx, expect, prefix, !stopped, deadline, wrote, rep, &waitedPre, fail, func() {
 		finish(cancelledTyped("enter"))
 	})
 	if !ok {
@@ -1066,6 +1069,10 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 			detail += "; a paste is never retyped, because a late-drawn paste and its retype would be two tokens and Enter would submit both"
 		case convMoved != "":
 			detail += fmt.Sprintf("; it stayed empty, but %s since before the text was typed, so another writer may have submitted it, and the text was not retyped", convMoved)
+		case settle.behindReset:
+			detail += "; the box held the start of the text, and the terminal reset its stdin after the text was typed, so the rest was not waited for, Enter was not pressed and nothing was retyped"
+		case settle.behind:
+			detail += "; the box held the start of the text and Claude Code had not drawn the rest by the deadline, so Enter was not pressed and nothing was retyped"
 		}
 		if settle.unsettled > 0 {
 			detail += fmt.Sprintf("; it was still changing when the verify window closed after %s",
@@ -1169,6 +1176,12 @@ type boxSettle struct {
 	// have submitted the text.
 	convChanged string
 	unsettled   time.Duration // >0: the window closed with the box still changing
+	// behind: the deadline passed with the box holding the start of the
+	// text and not the rest, a reader that had not caught up.
+	behind bool
+	// behindReset: the last read was behind, but the termios had changed
+	// since the first byte, so it was not waited for.
+	behindReset bool
 }
 
 // sameBox reports whether two ready reads saw the same box.
@@ -1202,8 +1215,20 @@ func sameBox(a, b BoxCheck) bool {
 // read. If the deadline would cut the window
 // short, the wait ends at the settle interval as before, windowCut.
 //
+// The other exception: a box BEHIND (boxBehind) — holding the start of what
+// was written, more than held, what it held at the first byte, and less than
+// all of it — is a reader that has not taken the last write yet, the box
+// resumeTyping waits for between writes. It starts no settle clock and no
+// verify window: the wait runs to the deadline (floored at verifyMin), and a
+// box still behind there is reported as such (behind). Nothing is written
+// while it waits. behindOK is false for a send whose typing stopped: the rest
+// was never written, so nothing is on its way. Nor is a box behind once the
+// termios has changed since the first byte, as resumeTyping stops on a
+// terminal reset: it settles like any mismatch and the reply names the reset
+// (behindReset).
+//
 // fail and cancelled answer the send; ok=false means it has been answered.
-func (d *sendDelivery) settleBox(ctx context.Context, expect BoxExpect, deadline time.Time, typed bool,
+func (d *sendDelivery) settleBox(ctx context.Context, expect BoxExpect, held string, behindOK bool, deadline time.Time, typed bool,
 	rep *sendReport, waitedPre *time.Duration, fail func(*protocol.Error), cancelled func()) (out boxSettle, ok bool) {
 	var (
 		first      time.Time // the first ready read: the window's start
@@ -1274,6 +1299,29 @@ func (d *sendDelivery) settleBox(ctx context.Context, expect BoxExpect, deadline
 		}
 		if chk.Verdict != BoxEmpty {
 			allEmpty, out.sawText = false, true
+		}
+		// A box that holds the start of what was written, past what it held
+		// at the first byte, is a reader that has not caught up: the same
+		// box resumeTyping waits for between writes. It starts no settle
+		// clock and no window; it is read every verifyStep until it
+		// verifies, leaves that state, or the deadline passes. Once the
+		// termios has changed since the first byte it is not waited for,
+		// as resumeTyping stops on a terminal reset: the box falls through
+		// to the settle rules and the reply names the reset (behindReset).
+		out.behind = false
+		behind := behindOK && drawable && chk.Verdict == BoxMismatch && chk.Box != inputKey(held) && boxBehind(chk.Box, expect.Exact, held)
+		out.behindReset = behind && out.termiosChanged
+		if behind && !out.termiosChanged {
+			have = false
+			if !now.Before(deadline) {
+				out.behind = true
+				return out, true
+			}
+			if !pause(ctx, verifyStep) {
+				cancelled()
+				return out, false
+			}
+			continue
 		}
 		if !have || !sameBox(last, chk) {
 			last, have, stableFrom = chk, true, now

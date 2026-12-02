@@ -11,6 +11,27 @@ commit subjects and remain on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **A gated send to Claude Code running under `NO_COLOR` no longer waits
+  forever on an empty input box.** Claude Code 2.1.334 under `NO_COLOR` (or
+  `FORCE_COLOR=0`) draws its `Try "…"` placeholder with no faint attribute,
+  so magmux read the placeholder as typed text and every send answered
+  `busy`/`box_not_empty`. magmux now also recognises the placeholder by where
+  Claude parks its cursor (at the start of the box text) together with the
+  placeholder's exact shape, in a one-row box. Typed text of exactly that
+  shape with the cursor moved to its start reads as empty; a send into it
+  then withholds Enter and answers `text_mismatch`, so nothing is submitted.
+- **The final check before Enter waits for a reader that has not drawn the
+  last write yet.** When Claude Code took every earlier chunk of a typed send
+  and stalled on the last one, the box held the start of the text, and the
+  check concluded `text_mismatch` one second after the box stopped changing.
+  Between chunks the same box was already waited for. The final check now
+  waits for it too, to the readiness deadline (`readyTimeoutMs`). A box still
+  behind at the deadline answers `text_mismatch` with no Enter and nothing
+  retyped, and the detail says the box held the start of the text and Claude
+  Code had not drawn the rest. `SendBudget` is unchanged.
+
 ## [0.20.5] - 2026-11-28
 
 ### Fixed

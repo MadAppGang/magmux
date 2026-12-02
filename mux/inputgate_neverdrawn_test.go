@@ -153,7 +153,10 @@ func TestDrawnPartiallyIsNotRetyped(t *testing.T) {
 			var clk lagClock
 			g := &fakeGate{checkFn: func(BoxExpect, int) BoxCheck { return tc.check(clk.since()) }}
 			m, _, log := gatedMux(t, g)
-			o := runSend(t, m, sendRequest{text: "hello", enter: true})
+			// A box holding the start of the text is a reader that has not
+			// caught up, and the verify waits for it to the deadline: a
+			// short one keeps the test quick.
+			o := runSend(t, m, sendRequest{text: "hello", enter: true, readyTimeoutMs: 2000})
 			wantErr(t, o, protocol.CodeNotAccepted, protocol.ReasonTextMismatch, true)
 			if got := log.settle(); got != "hello" {
 				t.Errorf("bytes %q, want the text once and no Enter", got)
