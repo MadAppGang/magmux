@@ -701,6 +701,14 @@ func Main(args []string) int {
 	}
 	defer mux.restore()
 
+	// Subscribe to SIGWINCH now, before the socket is served: from the moment
+	// a client can read the boot size, a window change must not be lost, and a
+	// SIGWINCH sent before signal.Notify is ignored by default and gone. Only
+	// the subscription is early. The goroutine that reads it and touches the
+	// layout starts after markLayoutReady (handleSIGWINCH below), and then
+	// handles a signal buffered in the gap by reading the current size.
+	winch := mux.subscribeSIGWINCH()
+
 	// Publish MAGMUX_SOCK before any child forks, so every child inherits it.
 	// The path is derived from the pid or --id, so it is known before the
 	// listener exists.
@@ -865,10 +873,11 @@ func Main(args []string) int {
 
 	// Registered HERE, after markLayoutReady, and not one line earlier — see
 	// handleSignals for the startup data race that placement exists to avoid.
-	// Grouped with handleSIGWINCH so the two signal.Notify registrations sit
-	// together.
+	// The SIGWINCH handler starts here for the same reason; its subscription
+	// was made before the socket opened (subscribeSIGWINCH), so a resize in
+	// between is waiting in winch and is handled now.
 	mux.handleSignals()
-	mux.handleSIGWINCH()
+	mux.handleSIGWINCH(winch)
 
 	go mux.renderLoop()
 	if mux.headless {

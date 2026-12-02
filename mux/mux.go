@@ -1119,17 +1119,38 @@ func applyControllerSnapshot(p *Pane, s Snapshot, noIdleDone bool) {
 	}
 }
 
-func (m *Magmux) handleSIGWINCH() {
+// subscribeSIGWINCH asks for SIGWINCH and returns the channel it is buffered
+// in, or nil headless. It is the first HALF of the handler and runs EARLY in
+// Main, before the socket is served and so before any client can read the
+// boot size. A SIGWINCH sent before signal.Notify takes the default
+// disposition, which ignores it: a window resized between a client reading
+// the size and a late subscription was lost for good. Subscribing starts no
+// goroutine and touches no layout, so it is safe this early. The cap-1
+// channel holds a pending signal until handleSIGWINCH reads it, and one is
+// enough, because the handler reads the CURRENT size, not the signal's.
+func (m *Magmux) subscribeSIGWINCH() chan os.Signal {
 	// A process whose stdin is a pipe is never sent SIGWINCH, and term.GetSize
 	// would fail if it were. Under a FORCED --headless on a real tty the signal
 	// CAN arrive, and is still ignored on purpose: headless geometry is
 	// synthetic and stable, and reflowing panes under a controller mid-run
 	// because a human dragged a window is a surprise nobody asked for.
 	if m.headless {
-		return
+		return nil
 	}
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGWINCH)
+	return sigCh
+}
+
+// handleSIGWINCH is the second half: the goroutine that reads sigCh and
+// resizes the layout. It starts LATE, after markLayoutReady, because it
+// writes the tree under treeMu while the layout builders write it without
+// the lock as long as startup is single-threaded. A nil sigCh (headless)
+// starts nothing.
+func (m *Magmux) handleSIGWINCH(sigCh <-chan os.Signal) {
+	if sigCh == nil {
+		return
+	}
 	go func() {
 		for {
 			select {
