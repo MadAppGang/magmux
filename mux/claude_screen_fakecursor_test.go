@@ -177,6 +177,21 @@ func TestFakeCursorPlaceholderRule(t *testing.T) {
 			boxScreen(segRow(glyph, seg{text: "T", inver: true}, seg{text: `ry "x"`, faint: true}), segRow(seg{text: "  more"})), "T\nmore", true},
 		{"typed text with the fake cursor after it",
 			boxScreen(segRow(glyph, seg{text: `Try "x"`}, seg{text: " ", inver: true})), `Try "x"`, true},
+		{"the queued placeholder under the fake cursor",
+			boxScreen(segRow(glyph, seg{text: "P", inver: true}, seg{text: "ress up to edit queued messages", faint: true})), "", false},
+		{"bash mode: the `!` glyph, inverse first rune, faint rest",
+			boxScreen(segRow(seg{text: strings.Replace(glyph.text, "❯", "!", 1)}, seg{text: "T", inver: true}, seg{text: `ry "x"`, faint: true})), "", false},
+		{"a wide first rune, inverse, faint rest: the rule counts runes, not columns",
+			boxScreen(segRow(glyph, seg{text: "你", inver: true}, seg{text: "好吗", faint: true})), "", false},
+		{"no inverse flags at all (a row built without them): never the shape",
+			boxScreen(styledRow{Text: segRow(glyph).Text + "Try", Faint: []bool{false, false, false, true, true}}), "T", true},
+		// The one typed box the rule cannot tell from a placeholder: ONE typed
+		// rune with the fake cursor moved onto it, and faint text Claude draws
+		// after it on the same row. It reads EMPTY. That fails safe: the send
+		// types into it, the pre-Enter verify sees the old rune plus the new
+		// text, never what was typed, and Enter is withheld.
+		{"one typed rune under the fake cursor with faint text after it: reads empty",
+			boxScreen(segRow(glyph, seg{text: "r", inver: true}, seg{text: "un the tests", faint: true})), "", false},
 	} {
 		sc := parseClaudeScreen(c.rows, 40)
 		if !sc.BoxVisible {

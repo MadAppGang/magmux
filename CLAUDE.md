@@ -1365,7 +1365,11 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   after the text it is a trailing inverse space, at or inside the text the
   runes around it are not faint (`typed-placeholder-shape-cursor-home` is the
   control). Faint text with no inverse first rune is the faint filter's case,
-  unchanged. `TestFakeCursorPlaceholderIsAnEmptyBox`,
+  unchanged. The faint text's SHAPE is not checked, on purpose: the suggested
+  next prompt (s6) is arbitrary faint text under the same cursor. So ONE typed
+  rune with the cursor on it and faint text after it reads EMPTY; it fails
+  safe (the verify withholds Enter), like placeholderAt's ambiguous screen,
+  and the rule table pins it. `TestFakeCursorPlaceholderIsAnEmptyBox`,
   `TestFakeCursorTypedTextIsStillText`, `TestFakeCursorTypedTextIsStillRefused`,
   `TestNativeCursorPlaceholdersStillAccepted`, `TestFakeCursorPlaceholderRule`.
 

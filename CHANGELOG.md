@@ -23,8 +23,10 @@ commit subjects and remain on the
   settings is enough to hit it. magmux now records the inverse attribute
   beside the faint one and reads a one-row box whose first rune is inverse
   and whose other visible runes are all faint as the empty placeholder. Typed
-  text is unaffected in every position the cursor can take: after the text,
-  at its start, or inside it.
+  text is unaffected wherever the cursor sits: after the text, at its start,
+  or inside it. The one exception is a single typed character with the cursor
+  on it and faint text drawn after it; that box reads as empty, and the
+  pre-Enter check then withholds Enter, so nothing is submitted.
 
 ## [0.20.6] - 2026-12-02
 

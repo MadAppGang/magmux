@@ -410,11 +410,21 @@ func placeholderAt(text string, cur viewCursor, top, bottom, skip int) bool {
 // The rule is a conjunction over the prompt row: the box is one row, the
 // first rune after the prompt glyph (index skip) is inverse and not a space,
 // and every other non-space rune after it is faint, of which there is at
-// least one. Typed text under the fake cursor fails it in every position the
-// cursor can take: after the text the inverse cell is a trailing space; at or
-// inside the text the inverse rune is followed by text that is not faint.
-// Faint runes without an inverse first rune are left to the faint filter
-// exactly as before.
+// least one. Typed text, which Claude draws unattributed, fails it in every
+// position the cursor can take: after the text the inverse cell is a trailing
+// space; at or inside the text the inverse rune is followed by text that is
+// not faint. Faint runes without an inverse first rune are left to the faint
+// filter exactly as before.
+//
+// The shape of the faint text is deliberately NOT checked: Claude's suggested
+// next prompt fills an empty box with arbitrary faint text, and it is drawn
+// under the same cursor.
+//
+// One typed box is indistinguishable from a placeholder: a single typed rune
+// with the cursor moved onto it and faint text Claude draws after it on the
+// same row. It is read as EMPTY. That fails safe, as placeholderAt's one
+// ambiguous screen does: the pre-Enter verify sees the old rune plus the new
+// text, never what was typed, so Enter is withheld and nothing is submitted.
 func fakeCursorPlaceholder(r styledRow, top, bottom, skip int) bool {
 	if bottom != top+2 {
 		return false
