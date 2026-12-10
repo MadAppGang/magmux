@@ -196,7 +196,7 @@ func promptKeys(ps []promptEntry) []string {
 // capture call and the byte offset being taken.
 func TestClaudeCapturesReplayFaithfully(t *testing.T) {
 	norm := func(s string) string { return strings.TrimRight(strings.ReplaceAll(s, "\u00a0", " "), " ") }
-	for _, sc := range []string{"s1-box-history", "s2-permission", "s3-paste", "s4-midturn", "s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor", "s9-fakecursor", "s10-fakecursor-typed"} {
+	for _, sc := range []string{"s1-box-history", "s2-permission", "s3-paste", "s4-midturn", "s5-insert-plan", "s6-markdown", "s7-bashmode", "s8-nocolor", "s9-fakecursor", "s10-fakecursor-typed", "s11-overflow-fullscreen", "s12-overflow-inline"} {
 		for _, m := range loadClaudeMarks(t, sc) {
 			got := strings.Split(replayClaude(t, sc, m.Offset, m.Rows, m.Cols).capture(0, false).Text, "\n")
 			want := strings.Split(m.Text, "\n")

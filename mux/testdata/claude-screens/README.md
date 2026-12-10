@@ -88,6 +88,29 @@ fields ignore the hidden state the same way.
 
 Scrubbed before commit, same length: `-Users-<name>-` → `-Users-user-`.
 
+## `s11-overflow-fullscreen` and `s12-overflow-inline`: Claude Code 2.1.329, a box taller than its space
+
+Recorded 2026-12-10. Claude ran as `script -q -t 0 <raw> claude` inside a headless magmux
+0.20.7 pane, 120 columns, on macOS, in a throwaway `HOME` with only onboarding and trust
+set, not logged in. s11 ran with `CLAUDE_CODE_NO_FLICKER=1` (the fullscreen renderer), s12
+with the default inline renderer. Both panes were 120x15: the session was started with
+`LINES=16`, and headless magmux keeps one row for its status bar. A replay at 16 rows does
+not reproduce s12 once its box overflows into scrollback. Same format as
+the `s*` files above. The text was typed without Enter: a head
+(`Context: our tool talks to local model servers …` / `Work in this order.`), then
+numbered lines `N. Step number N: …` (`overflowText` in `inputgate_overflow_test.go`).
+
+| mark | s11 (fullscreen) | s12 (inline) |
+|---|---|---|
+| `idle` | the empty box | the empty box |
+| `typed-fits` | the head (3 rows) | the head (3 rows) |
+| `overflow-early` | head + 8 lines: top rule `─── ↑ 8 more ───`, 3 continuation rows, no `❯` | head + 8 lines: the box fills the pane exactly, its top rule at row 0 |
+| `overflow-end` | head + 30 lines: `─── ↑ 30 more ───` | head + 30 lines: the top rule and `❯` row are in scrollback, the viewport is continuation rows down to the lower rule |
+| `cursor-up` | the cursor moved up: `↑ 19 more` above and `─── ↓ 11 more ───` as the lower rule | the same view (the inline box does not scroll) |
+
+Scrubbed before commit, same length: the temp directory's user folder part and the random
+`mm-rec-` suffix.
+
 Derived frames (offsets with no mark, named in `claude_screen_test.go`): Claude ends every
 frame with `ESC[?25h`, so a prefix ending there is a complete frame.
 `TestDerivedFramesAreFrameEnds` pins each offset.

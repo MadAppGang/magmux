@@ -199,6 +199,10 @@ type InputReadiness struct {
 	// Pre is the acceptance baseline for ReadinessQuery.Baseline, from this
 	// read (zero when no Baseline was asked for, or the gate cannot take one).
 	Pre AcceptBaseline `json:"-"`
+	// Window is the box's on-screen state at this read (the controller's
+	// own string; "" = unknown): what BoxExpect.WindowBefore carries when
+	// this read authorised a write.
+	Window string `json:"-"`
 }
 
 // BoxExpect is what the delivery knows it put in the box.
@@ -221,6 +225,19 @@ type BoxExpect struct {
 	// when it has one: what BoxCheck.ConvChanged compares the conversation
 	// against.
 	Pre AcceptBaseline
+	// WindowBefore is the box's on-screen state (InputReadiness.Window /
+	// BoxCheck.Window) at the read that authorised the latest write, when
+	// that write added a visible rune; "" = no constraint. A box scrolled
+	// past its top whose state is still this has not drawn that write, so it
+	// cannot verify it: the window may still end like the text when the text
+	// repeats.
+	WindowBefore string
+	// ProvenBefore is the text a VERIFIED read had already shown the box to
+	// hold before the latest write ("" = none): only a box check that
+	// verified advances it, never a readiness answer. A scrolled window that
+	// ends Exact but would equally end a shorter text no shorter than this
+	// cannot show the latest write was drawn in full (WindowAmbiguous).
+	ProvenBefore string
 }
 
 // BoxVerdict is CheckBox's judgement of the box.
@@ -237,7 +254,7 @@ const (
 type BoxCheck struct {
 	Readiness InputReadiness
 	Verdict   BoxVerdict
-	Verified  string // "exact" | "paste_token" | "non_empty" (when BoxVerified)
+	Verified  string // "exact" | "paste_token" | "non_empty" | "scrolled_tail" (when BoxVerified)
 	Detail    string
 	Baseline  AcceptBaseline // from THIS read (when BoxVerified)
 	// Box is the content the box was judged on (the controller's own key of
@@ -261,6 +278,22 @@ type BoxCheck struct {
 	// apart, and a change makes the reply say another writer may have
 	// submitted the text (r5 M1).
 	ConvChanged string
+	// Scrolled: Box is the visible WINDOW of a box scrolled past its top (the
+	// fullscreen renderer's `↑ N more`), not the whole of it. A window is
+	// not a prefix of the text, so "the reader is behind" is judged by
+	// boxBehindWindow instead of boxBehind.
+	Scrolled bool
+	// Window is the box's on-screen state at this read (see
+	// InputReadiness.Window). WindowUnchanged: Scrolled, and Window equals
+	// BoxExpect.WindowBefore — the latest write is not drawn yet, so the
+	// reader is behind.
+	Window          string
+	WindowUnchanged bool
+	// WindowAmbiguous: Scrolled, and the window ends the text but ends it
+	// equally without some of the latest write (the text repeats), so it
+	// cannot show that write was drawn in full. The reader is treated as
+	// behind: a window that is still ambiguous at the deadline fails safe.
+	WindowAmbiguous bool
 }
 
 // Verified values.
@@ -268,6 +301,9 @@ const (
 	verifiedExact      = "exact"
 	verifiedPasteToken = "paste_token"
 	verifiedNonEmpty   = "non_empty"
+	// verifiedScrolledTail: the box was scrolled past its top, and its
+	// visible window is the END of what was typed. Only that end was compared.
+	verifiedScrolledTail = "scrolled_tail"
 )
 
 // AcceptBaseline is opaque to mux; the controller fills it from the CheckBox

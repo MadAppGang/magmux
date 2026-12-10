@@ -1551,6 +1551,92 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   `TestAReaderStillBehindAtTheDeadlineIsAMismatch`,
   `TestABehindBoxAfterATerminalResetIsNotWaitedFor`.
 
+- **A box taller than its space is a WINDOW (fullscreen) or runs into
+  SCROLLBACK (inline), and neither is "no box".** Measured on 2.1.329
+  (`s11-overflow-fullscreen`, `s12-overflow-inline`). Fullscreen
+  (`CLAUDE_CODE_NO_FLICKER=1`): the box scrolls inside a fixed window whose
+  top rule reads exactly `─── ↑ N more ───` and the `❯` row is hidden;
+  `findBox` takes that rule above continuation rows as a box, a lower rule
+  `─── ↓ M more ───` as rows hidden below, and records `BoxAbove`/`BoxBelow`;
+  a labelled rule is measured by its TOTAL `─` count, because in a narrow pane
+  the label splits the run. BoxText is the visible window, `BoxShell` is false
+  and no placeholder rule applies. A scrolled box is NEVER empty, whatever
+  its window shows (`boxHolds`, the one emptiness test): rule h refuses it
+  `box_not_empty` and `judgeBox` never answers `BoxEmpty` for it. A box with
+  rows hidden BELOW is never verified, by ANY send (`non_empty` included): the
+  cursor is not at the end of what it holds. One scrolled only above verifies
+  as `scrolled_tail` iff its key is a non-empty SUFFIX of `inputKey(Exact)`,
+  AND its on-screen state (`boxWindow`: the counts and the rows as drawn)
+  differs from the state before the latest write that added a visible rune
+  (`BoxExpect.WindowBefore`, threaded by `deliverGated` from the read that
+  authorised that write) — with repeated lines a dropped chunk leaves an old
+  window that still ends like the text — AND the window is not AMBIGUOUS
+  (`windowAmbiguous`): it must not also end any shorter prefix of the key no
+  shorter than `BoxExpect.ProvenBefore`, the text a VERIFIED box check last
+  showed drawn (`deliverGated`'s `proven`: the gate's `expectBox`, then each
+  verified `resumeTyping` read; `between()`'s readiness answer and the keys
+  loop never advance it, so a text write dropped before printable keys stays
+  unproven). A window that also ends such a prefix is what a reader that drew
+  only part of the latest write would show, which repeated text makes
+  possible (16 of 32 `x` drawn). An ambiguous window is "behind" and waits; a
+  reader that finishes drawing resolves it. THE COST: a window periodic
+  across its whole width with a period no longer than the unproven part
+  never verifies, however much is drawn: typing stops, or Enter is withheld,
+  at the deadline, and the detail says the window repeats. AND the mode is
+  known from the pre-typing baseline (`BoxExpect.Pre`, required): bash mode
+  is `pre.shell` OR (the box was EMPTY before typing and Exact starts with
+  `!`, the switch), and then Exact must start with `!`, which is cut
+  (`scrolledExact`) — the glyph is hidden. An unchanged window is "behind"
+  (`behindOf`), so it only waits. Its acceptance baseline is the WHOLE text,
+  never the window, for `scrolled_tail` and a scrolled `paste_token` alike
+  (`scrolledBaseline`); a history entry matches it only IN FULL, never by the
+  `historyMatchMin` prefix rule; `in_box` needs the whole window STATE of
+  the verify (`boxWindow`), not only its rows. The first printable key
+  after typed text waits for a VERIFIED box holding the WHOLE text
+  (`typedNext`, the typed loop's own between-writes wait), never for a
+  readiness answer: keys typed after a dropped text write can move a
+  scrolled window to an end only text-plus-keys has (384 `x`, then
+  `x,x,x,Z`). A text that never verifies stops typing, and no Enter is
+  pressed. After a SCROLLED verify (`scrolled_tail` or a scrolled
+  `paste_token`) no Enter is ever re-sent (`waitAccepted`'s `resend`):
+  `in_box` is read as no evidence, so the send is `unconfirmed` unless
+  evidence arrives, because a different draft with the same hidden count and
+  the same visible rows is indistinguishable. Unscrolled sends keep the
+  retry. Known limit: a TYPE send's `in_box` after a scrolled verify cannot
+  tell such a draft either; it is only a report and nothing acts on it.
+  Limits: text hidden
+  above the window cannot be compared, so a wrong text with the right end
+  verifies; a key over `inputKeyMax` is a mismatch. A labelled rule in a pane
+  too narrow for the dash threshold is a rule when it is drawn across the
+  pane (at least `cols-1` runes). `BoxCheck.Scrolled` sends
+  both behind-checks to `boxBehindWindow` (the window inside the written key
+  but not at its end; `held` cannot be checked). `expectBox` is refused on any
+  scrolled box. Inline: the box grows past the viewport and its top rule and
+  `❯` row scroll into the pane's scrollback, so `screenView` — the read both
+  live readers (`readiness`, `InputAccepted`) parse — re-reads history in ONE
+  `p.mu` read (`tailViewHistoryUntil`, newest first, stopping at the box's top
+  rule or at a row no box contains, at most `boxHistoryMax`; history rows are
+  walked to their own width) when the viewport holds no box and runs from row
+  0 down to a box rule over prompt/continuation/blank rows only. It uses the
+  re-read only when no dialog shows in the live rows (a dialog on the viewport
+  always wins) and the box it finds ends at that rule and starts in history.
+  The box is then whole and compared exactly; the conversation (`conv`,
+  `Prompts`, `Working`) comes from LIVE rows above the box only, so a box that
+  fills the viewport leaves none. `TestATypedSendWhoseBoxOverflowsTypesEveryWrite`,
+  `TestATypedSendWhoseLastChunkNeverDrawsIsNotVerifiedByAnUnchangedWindow`,
+  `TestABlankWindowOverHiddenRowsIsNotAnEmptyBox`,
+  `TestAScrolledVerifyOffersTheWholeTextAsEvidenceNotTheWindow`,
+  `TestAScrolledBoxInBashModeIsNotVerifiedForAPlainSend`,
+  `TestTheScrollbackReReadNeverMasksADialog`,
+  `TestAPartlyDrawnWriteOfRepeatedTextIsNotVerifiedByAScrolledWindow`,
+  `TestADroppedTextWriteBeforePrintableKeysIsNotVerifiedByAScrolledWindow`,
+  `TestAScrolledVerifyIsNotConfirmedByAHistoryEntryOfAPrefix`,
+  `TestAReplacementDraftWithTheSameVisibleEndIsNotStillInTheBox`,
+  `TestABashSendThatOverflowsFromAnOrdinaryBoxIsVerifiedAndConfirmed`,
+  `TestALabelledRuleWithFewDashesIsABoxRuleInANarrowPane`,
+  `TestADroppedTextWriteIsNeverHiddenByTheKeysAfterIt`,
+  `TestNoEnterIsResentAfterAScrolledVerify`.
+
 - **An emptied box is NEVER retyped, and nothing writes a clear.** A gated
   send types its text ONCE. An empty box does not prove Claude Code read the
   text: a Claude Code that drew its box and stopped reading stdin (measured

@@ -1,0 +1,37 @@
+[
+  {
+    "label": "idle",
+    "offset": 2149,
+    "cols": 120,
+    "rows": 15,
+    "text": "\n ▐▛███▛█   Claude Code v2.1.329\n▝▜██████▀  Opus 5.5 · API Usage Billing\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/mm-rec-XXXXXX/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n\n                                                                                                    ◐ medium · /effort\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+  },
+  {
+    "label": "typed-fits",
+    "offset": 4547,
+    "cols": 120,
+    "rows": 15,
+    "text": " ▐▛███▛█   Claude Code v2.1.329\n▝▜██████▀  Opus 5.5 · API Usage Billing\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/mm-rec-XXXXXX/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n                                                                                            Not logged in · run /login\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Context: our tool talks to local model servers (LM Studio and Ollama). Today the LM Studio window is fixed at 64,000\n  tokens and I cannot change it from the command line.\n  Work in this order.\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "overflow-early",
+    "offset": 7345,
+    "cols": 120,
+    "rows": 15,
+    "text": " ▐▛███▛█   Claude Code v2.1.329\n▝▜██████▀  Opus 5.5 · API Usage Billing\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/mm-rec-XXXXXX/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n                                                                                            Not logged in · run /login\n─── ↑ 8 more ───────────────────────────────────────────────────────────────────────────────────────────────────────────\n  6. Step number 6: explore first, with subagents, then report what you found for item 6.\n  7. Step number 7: explore first, with subagents, then report what you found for item 7.\n  8. Step number 8: explore first, with subagents, then report what you found for item 8.\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "overflow-end",
+    "offset": 14436,
+    "cols": 120,
+    "rows": 15,
+    "text": " ▐▛███▛█   Claude Code v2.1.329\n▝▜██████▀  Opus 5.5 · API Usage Billing\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/mm-rec-XXXXXX/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n                                                                                            Not logged in · run /login\n─── ↑ 30 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────\n  28. Step number 28: explore first, with subagents, then report what you found for item 28.\n  29. Step number 29: explore first, with subagents, then report what you found for item 29.\n  30. Step number 30: explore first, with subagents, then report what you found for item 30.\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "cursor-up",
+    "offset": 15862,
+    "cols": 120,
+    "rows": 15,
+    "text": " ▐▛███▛█   Claude Code v2.1.329\n▝▜██████▀  Opus 5.5 · API Usage Billing\n ▝▝   ▝▝   /private/var/folders/xx/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/T/mm-rec-XXXXXX/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n                                                                                            Not logged in · run /login\n─── ↑ 19 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────\n  17. Step number 17: explore first, with subagents, then report what you found for item 17.\n  18. Step number 18: explore first, with subagents, then report what you found for item 18.\n  19. Step number 19: explore first, with subagents, then report what you found for item 19.\n─── ↓ 11 more ──────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  }
+]
