@@ -356,6 +356,37 @@ func boxBehind(box, written, held string) bool {
 	return false
 }
 
+// behindOf is the ONE "the reader is behind" test of a box check: the window
+// form for a scrolled box, boxBehind for every other.
+func behindOf(chk BoxCheck, written, held string) bool {
+	if chk.Scrolled {
+		// A window that has not moved since the latest write has not drawn
+		// it yet, whatever it shows; one that ends the text equally without
+		// part of that write may not have drawn all of it.
+		return chk.WindowUnchanged || chk.WindowAmbiguous || boxBehindWindow(chk.Box, written)
+	}
+	return boxBehind(chk.Box, written, held)
+}
+
+// boxBehindWindow is boxBehind for a box scrolled past its top
+// (BoxCheck.Scrolled): box is the key of the visible WINDOW, which is not a
+// prefix of the text. The reader is behind when that window is non-empty and
+// occurs inside the written key but not at its end: it has not drawn the
+// last write yet. What the box held at the first byte is hidden above the
+// window and cannot be checked. Behind only ever waits; it never verifies.
+func boxBehindWindow(box, written string) bool {
+	if box == "" {
+		return false
+	}
+	for _, w := range []string{written, strings.TrimPrefix(written, "!")} {
+		k := inputKey(w)
+		if !strings.Contains(k, "\x00") && strings.Contains(k, box) && !strings.HasSuffix(k, box) {
+			return true
+		}
+	}
+	return false
+}
+
 // keyStartsWith reports whether the inputKey k begins with the inputKey p. A
 // key over inputKeyMax is its bounded prefix, NUL, and its rune count; such a
 // p is a prefix of k only when k is over the bound too, their bounded parts
@@ -672,6 +703,18 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 	// next write go only once the box holds exactly what was written. wrote
 	// is the typed flag.
 	wrote := false
+	// authWindow is the box's on-screen state at the last ready read that
+	// authorised a write (the first byte's re-ask, between(), or
+	// resumeTyping's verified read), and lastWin that state as it stood
+	// before the latest write that added a visible rune ("" after a write of
+	// none): a box scrolled past its top still in that state has not drawn
+	// the write, so it cannot verify it (BoxExpect.WindowBefore).
+	authWindow, lastWin := r.Window, ""
+	// proven is what a VERIFIED box check last showed the box to hold (the
+	// gate proved it held prefix): a readiness answer never advances it, so
+	// a write no box check has seen drawn stays unproven to the final verify
+	// (BoxExpect.ProvenBefore).
+	proven := d.expectBox
 	dialogErr := func(reason string) *protocol.Error {
 		return gateErr(protocol.CodeBusy, reason, true,
 			"pane %d: a %s dialog appeared while the text was being typed, after %d of %d writes; typing stopped and Enter was not pressed",
@@ -683,6 +726,7 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 		}
 		c := d.g.InputReadiness(ReadinessQuery{Class: ClassSubmit})
 		if c.Ready {
+			authWindow = c.Window
 			return false, nil
 		}
 		if strings.HasPrefix(c.Reason, protocol.ReasonDialogPrefix) {
@@ -705,6 +749,11 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 		}
 		wrote = true
 		rep.writes++
+		if inputKey(string(b)) != "" {
+			lastWin = authWindow
+		} else {
+			lastWin = ""
+		}
 		return nil
 	}
 	cancelledTyped := func(before string) error {
@@ -750,7 +799,7 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 		if !knowable {
 			return protocol.TypingStoppedNotReady, nil
 		}
-		want := BoxExpect{Class: d.class, Exact: written, TypedText: true, Pasted: pasted, PasteAbove: pasteAbove, TypedAt: typedAt, Pre: pre}
+		want := BoxExpect{Class: d.class, Exact: written, TypedText: true, Pasted: pasted, PasteAbove: pasteAbove, TypedAt: typedAt, Pre: pre, WindowBefore: lastWin, ProvenBefore: proven}
 		// A prefix with no visible rune (blanks, or the lone `!` that switched
 		// to bash mode) is held by a box that reads empty: judgeBox would
 		// call it empty, not a mismatch.
@@ -784,8 +833,10 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 			case !cr.Ready:
 				have = false // not the box: the stability clock restarts
 			case chk.Verdict == BoxVerified, invisible && chk.Verdict == BoxEmpty:
+				authWindow = chk.Window // this read authorises the next write
+				proven = written
 				return "", nil
-			case boxBehind(chk.Box, written, prefix):
+			case behindOf(chk, written, prefix):
 				// The reader has not taken the rest yet: wait, to the
 				// deadline. Nothing else is written meanwhile.
 				have = false
@@ -930,9 +981,19 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 					return
 				}
 			}
-			boxKnown, pasteAbove, pre = knownOf(rr), rr.MaxPaste, rr.Pre
+			boxKnown, pasteAbove, pre, authWindow = knownOf(rr), rr.MaxPaste, rr.Pre, rr.Window
 		}
-		stop, answered := keepTyping(func() string { return prefix + d.text + string(keysWritten) }, boxKnown && !pasted && !editedBox)
+		var stop, answered bool
+		if d.mode == sendTyped && typedText && len(keysWritten) == 0 && !editedBox && boxKnown {
+			// The first key after typed text waits for the box to hold the
+			// WHOLE text, the evidence the typed loop takes between writes.
+			// A readiness answer is no such proof: keys typed after a text
+			// write the box never drew can move a scrolled window to an end
+			// that matches the text plus the keys.
+			stop, answered = typedNext(prefix + d.text)
+		} else {
+			stop, answered = keepTyping(func() string { return prefix + d.text + string(keysWritten) }, boxKnown && !pasted && !editedBox)
+		}
 		if answered {
 			return
 		}
@@ -961,7 +1022,7 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 
 	// Step 6: the box check — a bounded settle wait (settleBox), to the
 	// SAME deadline, run at least once.
-	expect := BoxExpect{Class: d.class, TypedText: typedText, Pasted: pasted, PasteAbove: pasteAbove, TypedAt: typedAt, Pre: pre}
+	expect := BoxExpect{Class: d.class, TypedText: typedText, Pasted: pasted, PasteAbove: pasteAbove, TypedAt: typedAt, Pre: pre, WindowBefore: lastWin, ProvenBefore: proven}
 	if boxKnown && allPrintable && (d.text != "" || len(exactKeys) > 0) {
 		// The box was empty when the first byte went in and nothing edited
 		// it, so its content is knowable. Pastes included: Claude shows them
@@ -1071,6 +1132,8 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 			detail += fmt.Sprintf("; it stayed empty, but %s since before the text was typed, so another writer may have submitted it, and the text was not retyped", convMoved)
 		case settle.behindReset:
 			detail += "; the box held the start of the text, and the terminal reset its stdin after the text was typed, so the rest was not waited for, Enter was not pressed and nothing was retyped"
+		case settle.behind && chk.WindowAmbiguous:
+			detail += "; the window still repeated at the deadline, so Enter was not pressed and nothing was retyped"
 		case settle.behind:
 			detail += "; the box held the start of the text and Claude Code had not drawn the rest by the deadline, so Enter was not pressed and nothing was retyped"
 		}
@@ -1138,8 +1201,11 @@ func (d *sendDelivery) deliverGated(ctx context.Context, done func(sendReport, e
 		return
 	}
 
-	// Step 8: acceptance.
-	if err := d.waitAccepted(ctx, expect, chk.Baseline, rep); err != nil {
+	// Step 8: acceptance. After a scrolled verify no Enter is re-sent: a
+	// different draft with the same hidden-row count and the same visible
+	// rows cannot be told from this send's text, so a second Enter could
+	// submit somebody else's draft.
+	if err := d.waitAccepted(ctx, expect, chk.Baseline, !chk.Scrolled, rep); err != nil {
 		fail(err)
 		return
 	}
@@ -1309,7 +1375,7 @@ func (d *sendDelivery) settleBox(ctx context.Context, expect BoxExpect, held str
 		// as resumeTyping stops on a terminal reset: the box falls through
 		// to the settle rules and the reply names the reset (behindReset).
 		out.behind = false
-		behind := behindOK && drawable && chk.Verdict == BoxMismatch && chk.Box != inputKey(held) && boxBehind(chk.Box, expect.Exact, held)
+		behind := behindOK && drawable && chk.Verdict == BoxMismatch && chk.Box != inputKey(held) && behindOf(chk, expect.Exact, held)
 		out.behindReset = behind && out.termiosChanged
 		if behind && !out.termiosChanged {
 			have = false
@@ -1360,7 +1426,11 @@ func (d *sendDelivery) settleBox(ctx context.Context, expect BoxExpect, held str
 //	window 1  Taken → confirmed · InBox → one guarded Enter → window 2 · None → keep polling
 //	window 2  Taken → ok · InBox → resent? still_in_box : guarded Enter → window 3 · None → unconfirmed
 //	window 3  Taken → resent_enter · InBox → still_in_box · None → unconfirmed
-func (d *sendDelivery) waitAccepted(ctx context.Context, expect BoxExpect, b AcceptBaseline, rep *sendReport) *protocol.Error {
+//
+// With resend false (a scrolled verify) InBox is read as None: the box still
+// showing the window is no proof it holds this send's text, so no Enter is
+// re-sent and, without evidence, the send is unconfirmed.
+func (d *sendDelivery) waitAccepted(ctx context.Context, expect BoxExpect, b AcceptBaseline, resend bool, rep *sendReport) *protocol.Error {
 	win := d.acceptWindow()
 	window, resent := 1, false
 	end := time.Now().Add(win)
@@ -1369,6 +1439,9 @@ func (d *sendDelivery) waitAccepted(ctx context.Context, expect BoxExpect, b Acc
 			return err
 		}
 		v := d.g.InputAccepted(b)
+		if !resend && v.State == AcceptInBox {
+			v.State = AcceptNone
+		}
 		if v.State == AcceptTaken {
 			rep.evidence = v.Evidence
 			rep.accept = acceptConfirmed

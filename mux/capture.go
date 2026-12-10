@@ -14,7 +14,10 @@ package mux
 // is what selection asks for), viewText (a screenful at a scrollback offset,
 // which is what capture asks for), and through them selCopy and the socket.
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // rowsText extracts rows [y0,y1) columns [x0,x1] (inclusive of x1) as
 // right-trimmed strings, using the cell walk selCopy has always used:
@@ -268,6 +271,9 @@ type tailView struct {
 	// Cursor is where the child parked its cursor, read in the same critical
 	// section as the rows.
 	Cursor viewCursor
+	// Live is the index of the first LIVE row: the rows before it are
+	// scrollback read above the viewport (tailViewHistory). 0 for tailView.
+	Live int
 }
 
 // viewCursor is the cursor of one tailView. Row indexes the view's Rows and
@@ -308,14 +314,79 @@ func (p *Pane) tailView(n int) tailView {
 	}
 	out.Rows = make([]styledRow, 0, s.rows-start)
 	for i := start; i < s.rows; i++ {
-		row := s.viewRow(0, i)
-		if row == nil {
-			out.Rows = append(out.Rows, styledRow{})
-			continue
-		}
-		st := rowStyle{dimOnly: true}
-		text := rowWalk(row, 0, s.cols-1, &st)
-		out.Rows = append(out.Rows, styledRow{Text: text, Faint: st.dim, Inverse: st.inv})
+		out.Rows = append(out.Rows, styledRowOf(s, i, false))
 	}
 	return out
+}
+
+// tailViewHistory is tailView(0) with up to maxHistory scrollback rows read
+// above the viewport, oldest first, in the SAME critical section: Live is the
+// number of history rows, and the cursor row is moved down by it. A history
+// row keeps the width it was printed at, and is walked to its own end: a row
+// printed before the pane narrowed is read whole.
+//
+// Caller must NOT hold p.mu.
+func (p *Pane) tailViewHistory(maxHistory int) tailView {
+	return p.tailViewHistoryUntil(maxHistory, nil)
+}
+
+// tailViewHistoryUntil is tailViewHistory that reads history NEWEST first and
+// stops early: after each history row it asks stop(row, newer), newer being
+// the row directly below it (the viewport's first row for the newest), and a
+// true answer ends the walk with that row included. maxHistory still bounds
+// it. One critical section, as tailViewHistory.
+//
+// Caller must NOT hold p.mu.
+func (p *Pane) tailViewHistoryUntil(maxHistory int, stop func(row, newer styledRow) bool) tailView {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := tailView{BracketPaste: p.bracketPaste}
+	s := p.screen
+	if s == nil {
+		return out
+	}
+	out.Cols = s.cols
+	live := make([]styledRow, 0, s.rows)
+	for i := 0; i < s.rows; i++ {
+		live = append(live, styledRowOf(s, i, false))
+	}
+	limit := min(max(maxHistory, 0), s.sbLen)
+	var hist []styledRow // newest first
+	for i := -1; i >= -limit; i-- {
+		row := styledRowOf(s, i, true)
+		newer := styledRow{}
+		if len(hist) > 0 {
+			newer = hist[len(hist)-1]
+		} else if len(live) > 0 {
+			newer = live[0]
+		}
+		hist = append(hist, row)
+		if stop != nil && stop(row, newer) {
+			break
+		}
+	}
+	slices.Reverse(hist)
+	out.Live = len(hist)
+	if !p.curHidden && s.curY >= 0 && s.curY < s.rows {
+		out.Cursor = viewCursor{Row: s.curY + out.Live, Col: s.curX, Known: true}
+	}
+	out.Rows = append(hist, live...)
+	return out
+}
+
+// styledRowOf is row i of s at offset 0 (negative i: scrollback) as a screen
+// reader sees it: a live row to the screen's width, a history row (whole) to
+// its own. Caller holds the pane's mu.
+func styledRowOf(s *Screen, i int, whole bool) styledRow {
+	row := s.viewRow(0, i)
+	if row == nil {
+		return styledRow{}
+	}
+	end := s.cols - 1
+	if whole {
+		end = len(row) - 1
+	}
+	st := rowStyle{dimOnly: true}
+	text := rowWalk(row, 0, end, &st)
+	return styledRow{Text: text, Faint: st.dim, Inverse: st.inv}
 }

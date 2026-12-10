@@ -842,14 +842,32 @@ add `noGate`.
    (`verified:"exact"`), or show ONE new `[Pasted text #N …]` token for a paste
    (`paste_token`; two new tokens are more than was pasted, a mismatch). When the content cannot be known from the request, because
    the box was not empty or an editing key ran, it must at least not be empty
-   (`non_empty`). Otherwise Enter is not pressed.
+   (`non_empty`). A text taller than the box is read the way Claude shows it:
+   under `CLAUDE_CODE_NO_FLICKER=1` the box scrolls inside a fixed window
+   under a `─── ↑ N more ───` rule, and only its visible end can be compared,
+   so it must be the end of what was typed, and must have changed since the
+   last write went in (`scrolled_tail`; acceptance still needs the whole text
+   in history or the transcript). When the text repeats so that the window
+   would look the same with part of the last write missing, magmux cannot
+   tell, so it waits, and if the window still repeats at the deadline it
+   stops typing or withholds Enter, and the reply says the window repeats; a
+   long run of one character in a scrolled box therefore never verifies. A
+   scrolled box is never empty, so a send
+   that needs an empty box is refused `box_not_empty`, and a box scrolled so
+   that rows are hidden BELOW the window (`↓ N more`) is never verified, by
+   any send.
+   The default renderer lets the box grow past the pane, and magmux reads its
+   top back out of the pane's scrollback, so it is compared whole (`exact`).
+   Otherwise Enter is not pressed.
 4. **Press Enter**, then wait up to three 2-second windows for **evidence**: a
    new `❯` entry in Claude's history carrying the verified text
    (`evidence:"history"`), or an equal user entry in its transcript
    (`transcript`). An emptied box is never evidence, because a lost prompt
    looks exactly like a submitted one. If the text is still in the box, magmux
    verifies it again and presses Enter once more, and the reply then says
-   `accept:"resent_enter"`. If the box shows none of the text, magmux does
+   `accept:"resent_enter"`. A box that was scrolled at the verify never gets a
+   second Enter, since another draft can look the same; without evidence the
+   send is `unconfirmed`. If the box shows none of the text, magmux does
    NOT type it again, whatever the screen and the terminal showed: an empty
    box does not prove Claude read the text. A Claude Code that drew its box
    and stopped reading its input leaves the text unread in the terminal, and

@@ -124,6 +124,18 @@ type claudeBaseline struct {
 	conv      string
 	working   bool
 	regStatus string
+	// window: the verify read a box scrolled past its top (scrolled_tail,
+	// or a paste token in such a box), and this is its whole window state
+	// (boxWindow: the hidden counts and the rows). "Still in the box"
+	// compares that state, because VerifiedKey is the whole text and no
+	// window shows all of it, and a different draft can show the same rows
+	// over a different hidden length. A history entry matches such a
+	// baseline only in FULL, never as a long prefix: the window proved only
+	// the end of the text.
+	window string
+	// emptyBox: the box read empty (only a pre-typing baseline uses it): a
+	// `!` typed into it switches it to bash mode.
+	emptyBox bool
 }
 
 // notePrompt records a transcript prompt and when it was submitted.
@@ -314,7 +326,7 @@ type readinessInput struct {
 // same condition is a regression and says so.
 func decideReadiness(in readinessInput) InputReadiness {
 	sc, tt, now := in.sc, in.tt, in.now
-	r := InputReadiness{BoxHasText: sc.BoxText != "", MaxPaste: sc.MaxPaste}
+	r := InputReadiness{BoxHasText: boxHolds(sc), MaxPaste: sc.MaxPaste}
 	notReady := starting
 	if in.everReady {
 		notReady = protocol.ReasonTerminalNotReady
@@ -363,9 +375,15 @@ func decideReadiness(in readinessInput) InputReadiness {
 	}
 	switch {
 	case in.q.Types && in.q.ExpectBox != "":
+		if sc.BoxAbove > 0 || sc.BoxBelow > 0 {
+			// A window onto the box cannot prove it holds exactly anything.
+			return refuse(protocol.ReasonBoxNotEmpty, "the input box is scrolled, so it cannot be shown to hold exactly the expected content (expectBox)")
+		}
 		if sc.BoxShell || sc.BoxKey != inputKey(in.q.ExpectBox) {
 			return refuse(protocol.ReasonBoxNotEmpty, "the input box does not hold exactly the expected content (expectBox)")
 		}
+	case in.q.Types && sc.BoxText == "" && boxHolds(sc):
+		return refuse(protocol.ReasonBoxNotEmpty, "the input box is scrolled: it holds rows hidden outside its visible window")
 	case in.q.Types && sc.BoxText != "":
 		return refuse(protocol.ReasonBoxNotEmpty, "the input box already holds text")
 	}
@@ -406,7 +424,7 @@ func (c *ClaudeCodeController) readiness(now time.Time, q ReadinessQuery, demand
 		tt = c.tty.state()
 	}
 
-	v := c.pane.tailView(0)
+	v := c.screenView()
 	sc := parseClaudeView(v)
 	if sc.BoxVisible {
 		c.boxSince.CompareAndSwap(0, now.UnixNano())
@@ -430,7 +448,81 @@ func (c *ClaudeCodeController) readiness(now time.Time, q ReadinessQuery, demand
 	if r.Ready {
 		c.everReady.Store(true)
 	}
+	r.Window = boxWindow(sc)
 	return r, sc
+}
+
+// boxHistoryMax bounds the scrollback screenView reads above the viewport.
+const boxHistoryMax = 1000
+
+// screenView is the read the live readers (readiness, InputAccepted) parse:
+// the viewport, or — when the viewport holds no box and its rows from the top
+// down to a column-0 box rule are all prompt, continuation or blank rows (an
+// inline box taller than the pane, its top rule and `❯` row scrolled into
+// scrollback, s12) — the viewport with the scrollback rows above it back to
+// the box's top rule (at most boxHistoryMax), in one locked read. The history
+// read is used only when the box it finds ends at that same rule and starts
+// in history, and when no dialog shows in the live rows; otherwise the
+// viewport stands. A dialog on the viewport always wins: history cannot be
+// joined to a dialog's rule. parseClaudeView takes the conversation from
+// live rows only.
+func (c *ClaudeCodeController) screenView() tailView {
+	v := c.pane.tailView(0)
+	if _, ok := findBox(v.Rows, v.Cols); ok {
+		return v
+	}
+	if _, ok := boxRunsOffTop(v.Rows, v.Cols); !ok {
+		return v
+	}
+	if kind, _ := parseDialog(v.Rows, v.Cols); kind != "" {
+		return v
+	}
+	// The second read is judged on its own rows: Claude may have drawn a
+	// frame between the two.
+	h := c.pane.tailViewHistoryUntil(boxHistoryMax, func(row, newer styledRow) bool { return boxTopReached(row, newer, v.Cols) })
+	if h.Live == 0 {
+		return v
+	}
+	live := h.Rows[h.Live:]
+	rule, ok := boxRunsOffTop(live, h.Cols)
+	if !ok {
+		return v
+	}
+	if kind, _ := parseDialog(live, h.Cols); kind != "" {
+		return v
+	}
+	if box, ok := findBox(h.Rows, h.Cols); ok && box.bottom == h.Live+rule && box.top < h.Live && box.above == 0 {
+		return h
+	}
+	return v
+}
+
+// boxTopReached is the history walk's stop rule for screenView, read newest
+// first: row is a history row and newer the row below it. The walk stops at
+// the box's top rule (a column-0 rule directly above a prompt row), or at the
+// first row that cannot belong to a box (neither blank, a continuation nor a
+// prompt row): the box cannot reach past it.
+func boxTopReached(row, newer styledRow, cols int) bool {
+	if _, _, prompt := promptRowStart(newer); prompt && isBoxRule(row, cols) {
+		return true
+	}
+	_, _, prompt := promptRowStart(row)
+	return !prompt && row.Text != "" && !strings.HasPrefix(row.Text, "  ")
+}
+
+// boxRunsOffTop reports whether rows begin with a box running off the top:
+// a column-0 box rule below row 0 with only prompt, continuation (two-space
+// indent) or blank rows above it. rule is that rule's row.
+func boxRunsOffTop(rows []styledRow, cols int) (rule int, ok bool) {
+	for i, r := range rows {
+		if isBoxRule(r, cols) {
+			return i, i > 0
+		}
+		if _, _, prompt := promptRowStart(r); !prompt && r.Text != "" && !strings.HasPrefix(r.Text, "  ") {
+			return 0, false
+		}
+	}
+	return 0, false
 }
 
 // ── InputGate ───────────────────────────────────────────────────────────────
@@ -501,11 +593,106 @@ func (c *ClaudeCodeController) CheckBox(want BoxExpect) BoxCheck {
 	verdict, verified, paste, detail := judgeBox(sc, want)
 	out.Verdict, out.Verified, out.Detail = verdict, verified, detail
 	out.Box = sc.BoxKey
+	out.Scrolled = sc.BoxAbove > 0
+	out.Window = boxWindow(sc)
+	out.WindowUnchanged = out.Scrolled && want.WindowBefore != "" && out.Window == want.WindowBefore
+	out.WindowAmbiguous = out.Scrolled && verdict == BoxMismatch && scrolledAmbiguous(sc, want)
 	out.Excess = verdict == BoxMismatch && (boxHoldsMore(sc, want) || newPasteTokens(sc, want) > 1)
-	if verdict == BoxVerified {
+	switch {
+	case verdict == BoxVerified && sc.BoxAbove > 0 && verified != verifiedNonEmpty:
+		out.Baseline = scrolledBaseline(sc, want, paste, now, c.transcriptSeq())
+	case verdict == BoxVerified:
 		out.Baseline = newAcceptBaseline(sc, sc.BoxText, sentOf(sc, want.Exact), paste, now, c.transcriptSeq())
 	}
 	return out
+}
+
+// scrolledBaseline is the acceptance baseline of a verify of a box scrolled
+// past its top (scrolled_tail, or a paste token in such a box). The window is
+// only the END of the text, so it is never evidence on its own: the verified
+// and the sent text are both the WHOLE text (Exact, without the `!` of a
+// bash-mode send), so only an entry or record of all of it is taken. The
+// whole window state is kept for "still in the box" alone, and the mode is
+// scrolledExact's, because the glyph is hidden.
+func scrolledBaseline(sc claudeScreen, want BoxExpect, paste int, at time.Time, seq uint64) AcceptBaseline {
+	full, shell, _ := scrolledExact(want)
+	b := newAcceptBaseline(sc, full, full, paste, at, seq)
+	cd := b.controllerData.(claudeBaseline)
+	cd.shell = shell
+	cd.window = boxWindow(sc)
+	b.controllerData = cd
+	return b
+}
+
+// scrolledExact is the text a box scrolled past its top must end with, and
+// its mode. The `!` glyph is hidden above the window, so bash mode is known
+// only from the box as it was before typing (Pre): it was in bash mode
+// already, or it was EMPTY and the send begins with the `!` that switches an
+// empty box (s7). In bash mode the `!` is the switch, not text, and is cut.
+// refusal is non-empty when the mode cannot be known: no pre-typing reading,
+// or a bash-mode box and a send without its `!`.
+func scrolledExact(want BoxExpect) (exact string, shell bool, refusal string) {
+	pre, ok := want.Pre.controllerData.(claudeBaseline)
+	if want.Pre.At.IsZero() || !ok {
+		return "", false, "the input box is scrolled, its mode is not visible, and there is no reading of the box from before typing, so bash mode cannot be ruled out"
+	}
+	exact = want.Exact
+	shell = pre.shell || (pre.emptyBox && strings.HasPrefix(exact, "!"))
+	if shell {
+		rest, switched := strings.CutPrefix(exact, "!")
+		if !switched {
+			return "", true, "the input box is scrolled and its mode is not visible; it was in bash mode (`!`) before typing and the send did not start with `!`"
+		}
+		exact = rest
+	}
+	return exact, shell, ""
+}
+
+// scrolledAmbiguous reports whether a box scrolled past its top shows a
+// window that ends what was typed but is ambiguous (windowAmbiguous): the
+// reader may not have drawn the latest write in full.
+func scrolledAmbiguous(sc claudeScreen, want BoxExpect) bool {
+	if sc.BoxAbove == 0 || sc.BoxBelow > 0 || sc.BoxKey == "" || want.Exact == "" {
+		return false
+	}
+	exact, shell, refusal := scrolledExact(want)
+	if refusal != "" {
+		return false
+	}
+	key := inputKey(exact)
+	return !strings.Contains(key, "\x00") && strings.HasSuffix(key, sc.BoxKey) &&
+		windowAmbiguous(key, sc.BoxKey, provenKey(want.ProvenBefore, shell))
+}
+
+// provenKey is the key of BoxExpect.ProvenBefore in the send's mode.
+func provenKey(proven string, shell bool) string {
+	if shell {
+		proven = strings.TrimPrefix(proven, "!")
+	}
+	return inputKey(proven)
+}
+
+// windowAmbiguous: w, a window's key that ends key, ALSO ends some shorter
+// prefix of key that is no shorter than proven (the key of what a verified
+// read had already shown drawn). Such a window is what the box would show had
+// the reader drawn only that prefix, so it cannot show the rest was drawn: a
+// partly drawn write of repeated text looks exactly like a whole one. Only
+// prefixes at rune boundaries are tried. A proven key that does not begin key
+// proves nothing, and every shorter prefix is tried.
+//
+// The cost: a window whose text is periodic across its whole width, with a
+// period no longer than the unproven part, never verifies, however much is
+// drawn; the send fails safe and the detail says the window repeats.
+func windowAmbiguous(key, w, proven string) bool {
+	if strings.Contains(proven, "\x00") || !strings.HasPrefix(key, proven) {
+		proven = ""
+	}
+	for i := len(proven); i < len(key); i++ {
+		if utf8.RuneStart(key[i]) && strings.HasSuffix(key[:i], w) {
+			return true
+		}
+	}
+	return false
 }
 
 // sentOf is the text a verified send put into the box, as acceptance compares
@@ -528,7 +715,7 @@ func sentOf(sc claudeScreen, exact string) string {
 // InputAccepted implements InputGate. It re-reads the screen and takes no
 // termios sample: it decides no write.
 func (c *ClaudeCodeController) InputAccepted(b AcceptBaseline) AcceptVerdict {
-	v := c.pane.tailView(0)
+	v := c.screenView()
 	var marks []promptMark
 	if l := c.prompts.Load(); l != nil {
 		marks = l.marks
@@ -546,7 +733,31 @@ func (c *ClaudeCodeController) InputAccepted(b AcceptBaseline) AcceptVerdict {
 //
 // In bash mode (BoxShell) Exact must begin with the `!` that switched the
 // mode, and the rows above are judged on the rest; otherwise mismatch.
+//
+// A box the fullscreen renderer scrolled (s11) is a window onto the text, and
+// is never empty (boxHolds), whatever its window shows:
+//
+//	rows hidden below (`↓ N more`), any send             mismatch: the cursor is not at the end
+//	rows hidden above only (judgeScrolledBox):
+//	  Exact unset                                        verified non_empty
+//	  a blank window                                     mismatch
+//	  no pre-typing baseline, or bash mode before
+//	  typing and Exact without its `!`                   mismatch
+//	  the window unchanged since before the latest write mismatch (the reader is behind)
+//	  the window's key a suffix of inputKey(Exact), and
+//	  equally of a shorter text no shorter than
+//	  ProvenBefore (windowAmbiguous)                     mismatch (the reader may be behind)
+//	  the window's key a suffix of inputKey(Exact)       verified scrolled_tail
+//
+// Text hidden above the window cannot be compared, so a wrong text with the
+// right end verifies; that is the limit of what the screen shows.
 func judgeBox(sc claudeScreen, want BoxExpect) (v BoxVerdict, verified string, paste int, detail string) {
+	if sc.BoxBelow > 0 {
+		return BoxMismatch, "", 0, fmt.Sprintf("the input box is scrolled: %d rows of it are hidden below the visible window, so the cursor is not at the end of what it holds", sc.BoxBelow)
+	}
+	if sc.BoxAbove > 0 {
+		return judgeScrolledBox(sc, want)
+	}
 	if sc.BoxText == "" {
 		return BoxEmpty, "", 0, "the input box is empty"
 	}
@@ -590,6 +801,46 @@ func judgeBox(sc claudeScreen, want BoxExpect) (v BoxVerdict, verified string, p
 	return BoxMismatch, "", 0, fmt.Sprintf("the box holds %d of %d non-space runes", got, typed)
 }
 
+// judgeScrolledBox is judgeBox for a box scrolled past its top (BoxAbove > 0,
+// nothing hidden below): the visible window must be the end of what was
+// typed. A paste token on screen verifies exactly as judgeBox's does.
+func judgeScrolledBox(sc claudeScreen, want BoxExpect) (v BoxVerdict, verified string, paste int, detail string) {
+	if want.Exact == "" {
+		return BoxVerified, verifiedNonEmpty, 0, "" // the hidden rows are content
+	}
+	if sc.BoxKey == "" {
+		return BoxMismatch, "", 0, fmt.Sprintf("the input box is scrolled and its visible window is blank: %d rows are hidden above it", sc.BoxAbove)
+	}
+	exact, shell, refusal := scrolledExact(want)
+	if refusal != "" {
+		return BoxMismatch, "", 0, refusal
+	}
+	if want.WindowBefore != "" && boxWindow(sc) == want.WindowBefore {
+		return BoxMismatch, "", 0, fmt.Sprintf("the input box is scrolled (%d rows hidden above the visible window), and the window has not changed since before the latest write", sc.BoxAbove)
+	}
+	key := inputKey(exact)
+	if !strings.Contains(key, "\x00") && strings.HasSuffix(key, sc.BoxKey) {
+		if windowAmbiguous(key, sc.BoxKey, provenKey(want.ProvenBefore, shell)) {
+			return BoxMismatch, "", 0, fmt.Sprintf("the input box is scrolled (%d rows hidden above the visible window), and its window repeats: it ends the text equally with and without part of the latest write, so it cannot show that write was drawn in full", sc.BoxAbove)
+		}
+		return BoxVerified, verifiedScrolledTail, 0, ""
+	}
+	if want.Pasted {
+		if fresh := newPasteTokens(sc, want); fresh > 1 {
+			return BoxMismatch, "", 0, fmt.Sprintf("the box holds more than was typed: %d new paste tokens where one was pasted", fresh)
+		}
+		for _, n := range sc.BoxPastes {
+			if n > want.PasteAbove && n > paste {
+				paste = n
+			}
+		}
+		if paste > 0 {
+			return BoxVerified, verifiedPasteToken, paste, ""
+		}
+	}
+	return BoxMismatch, "", 0, fmt.Sprintf("the input box is scrolled (%d rows hidden above the visible window), and the window is not the end of what was typed", sc.BoxAbove)
+}
+
 // newPasteTokens counts the box's `[Pasted text #N]` tokens newer than the
 // baseline (N > PasteAbove), for a send that may have collapsed into one.
 func newPasteTokens(sc claudeScreen, want BoxExpect) int {
@@ -625,7 +876,8 @@ func boxHoldsMore(sc claudeScreen, want BoxExpect) bool {
 func newAcceptBaseline(sc claudeScreen, verified, sent string, paste int, at time.Time, seq uint64) AcceptBaseline {
 	b := AcceptBaseline{At: at, VerifiedKey: inputKey(verified), SentKey: inputKey(sent), Paste: paste}
 	cd := claudeBaseline{transcriptSeq: seq, verifiedRendered: renderedKey(verified), sentRendered: renderedKey(sent), shell: sc.BoxShell,
-		entries: entryIDs(sc.Prompts), topSeen: topVisible(sc), conv: convKey(sc), working: sc.Working}
+		entries: entryIDs(sc.Prompts), topSeen: topVisible(sc), conv: convKey(sc), working: sc.Working,
+		emptyBox: sc.BoxVisible && !boxHolds(sc)}
 	if n := len(sc.Prompts); n > 0 {
 		cd.lastRows = entryRowsAt(sc, sc.Prompts[n-1])
 	}
@@ -809,6 +1061,11 @@ func matches(e promptEntry, b AcceptBaseline) bool {
 	if b.Paste > 0 && e.Paste == b.Paste {
 		return true
 	}
+	if cd.window != "" {
+		// A scrolled verify proved only the END of the text: an entry of
+		// a long prefix of it could be a truncated submit.
+		return false
+	}
 	prefixOf := func(full, part string) bool {
 		return full != "" && part != "" && utf8.RuneCountInString(part) >= historyMatchMin && strings.HasPrefix(full, part)
 	}
@@ -857,8 +1114,13 @@ func acceptVerdict(sc claudeScreen, b AcceptBaseline, marks []promptMark) Accept
 			return v
 		}
 	}
-	if sc.BoxVisible && b.VerifiedKey != "" &&
-		(sc.BoxKey == b.VerifiedKey || (b.Paste > 0 && slices.Contains(sc.BoxPastes, b.Paste))) {
+	switch {
+	case cd.window != "":
+		if boxWindow(sc) == cd.window {
+			v.State = AcceptInBox
+		}
+	case sc.BoxVisible && b.VerifiedKey != "" &&
+		(sc.BoxKey == b.VerifiedKey || (b.Paste > 0 && slices.Contains(sc.BoxPastes, b.Paste))):
 		v.State = AcceptInBox
 	}
 	return v

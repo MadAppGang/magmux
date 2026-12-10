@@ -9,6 +9,33 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
+## [0.20.8] - 2026-12-10
+
+### Fixed
+
+- **A gated typed send whose text outgrows Claude Code's input box now types
+  every write.** Once the text was taller than the space Claude gives the
+  box, its `❯` row left the screen, magmux saw no box at all, and the send
+  stopped partway with `no_input_box` (`typingStopped: deadline`) while
+  Claude was drawing every byte. Both renderers are handled. Under
+  `CLAUDE_CODE_NO_FLICKER=1` the box scrolls inside a fixed window under a
+  `─── ↑ N more ───` rule: magmux reads that window and verifies a send when
+  the window is the end of what was typed, reported as the new
+  `verified:"scrolled_tail"`. Text hidden above the window cannot be
+  compared, so the window is held to more than its end. A scrolled box is
+  never empty, so a send that needs an empty box is refused
+  `box_not_empty`. A box scrolled so that rows are hidden below it
+  (`↓ N more`) is never verified, by any send. A window that would look the
+  same with part of the last write missing, because the text repeats, is
+  waited for; if it still repeats at the deadline, typing stops or Enter is
+  withheld, and the reply says so. Keys after typed text wait until the
+  whole text is drawn. After a scrolled verify, Enter is never re-sent.
+  Acceptance needs the whole prompt, in history or the transcript, never a
+  long prefix of it. Under the default renderer the box grows past the
+  pane: magmux reads its top back out of the pane's scrollback and compares
+  the whole box exactly, as before. Recorded on Claude Code 2.1.329 and
+  checked on 2.1.341.
+
 ## [0.20.7] - 2026-12-03
 
 ### Fixed

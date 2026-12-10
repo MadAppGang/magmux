@@ -26,6 +26,7 @@ package mux
 //     after it, or at or inside it with the text around it not faint.
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -44,10 +45,17 @@ type claudeScreen struct {
 	BoxKey  string // inputKey(BoxText)
 	// BoxShell: the box's glyph is `!`, bash mode (s7). The `!` that switched
 	// the mode is not in BoxText.
-	BoxShell  bool
-	BoxPastes []int // N of every `[Pasted text #N` token inside BoxText
-	Insert    bool  // `-- INSERT --` on a row BELOW the box's lower rule
-	Working   bool  // a spinner row (`✻ Verb… (…)`) just above the box's top rule
+	BoxShell bool
+	// BoxAbove / BoxBelow: rows of the box the fullscreen renderer hides
+	// above / below its visible window, from the `↑ N more` top rule and the
+	// `↓ N more` lower rule; 0 = none. With BoxAbove > 0 the `❯` row is
+	// hidden, so BoxText is the visible window only (each row's two-space
+	// indent removed, faint runes dropped), BoxShell is false (the glyph is
+	// unknowable) and no placeholder rule applies.
+	BoxAbove, BoxBelow int
+	BoxPastes          []int // N of every `[Pasted text #N` token inside BoxText
+	Insert             bool  // `-- INSERT --` on a row BELOW the box's lower rule
+	Working            bool  // a spinner row (`✻ Verb… (…)`) just above the box's top rule
 	// Dialog is "" | permission | question | plan | select | trust | bypass |
 	// api_key | onboarding. Read only when no box is visible, and only inside
 	// the dialog region.
@@ -63,6 +71,28 @@ type claudeScreen struct {
 	// spinnerRows are the conv indexes of the rows that set Working: the
 	// region's ONE volatile row class besides faint runes (convKey).
 	spinnerRows []int
+	// boxRaw is the box's rows between its two rules exactly as drawn (every
+	// rune, faint included), joined by "\n": what boxWindow compares.
+	boxRaw string
+}
+
+// boxHolds reports whether the box holds anything: visible text, or rows a
+// scrolled box hides. A box scrolled past either edge is never empty, whatever
+// its window shows: the label proves rows are hidden. Every "is the box
+// empty" decision goes through it.
+func boxHolds(sc claudeScreen) bool {
+	return sc.BoxText != "" || sc.BoxAbove > 0 || sc.BoxBelow > 0
+}
+
+// boxWindow is the box's on-screen state as one string: the hidden-row counts
+// and the window's rows as drawn. Two reads of a box that did not move give
+// the same string; a scrolled state never equals an unscrolled one. "" only
+// when no box is visible.
+func boxWindow(sc claudeScreen) string {
+	if !sc.BoxVisible {
+		return ""
+	}
+	return fmt.Sprintf("↑%d ↓%d\n%s", sc.BoxAbove, sc.BoxBelow, sc.boxRaw)
 }
 
 // promptEntry is one user prompt as Claude shows it in the conversation: a `❯`
@@ -119,7 +149,23 @@ var (
 	// spinnerRe is Claude's working row: a glyph, a capitalised verb ending in
 	// an ellipsis, and usually a parenthesised status.
 	spinnerRe = regexp.MustCompile(`^[·✢✳✶✻✽*●∗]\s+[A-Z][\w'-]*…`)
+	// scrolledAboveRe / scrolledBelowRe are the box rules of the fullscreen
+	// renderer when the box holds more rows than it shows (s11): a rule
+	// labelled with the number of wrapped rows hidden above / below.
+	scrolledAboveRe = regexp.MustCompile(`^─+ ↑ ([0-9]+) more ─+\s*$`)
+	scrolledBelowRe = regexp.MustCompile(`^─+ ↓ ([0-9]+) more ─+\s*$`)
 )
+
+// scrolledCount is N of a `─── ↑ N more ───` (re) box rule, 0 when the rule
+// is not one.
+func scrolledCount(r styledRow, re *regexp.Regexp) int {
+	m := re.FindStringSubmatch(strings.ReplaceAll(r.Text, " ", " "))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
 
 // claudeDialogMarkers is THE dialog table, for Claude Code 2.1.301
 // (testdata/claude-screens s2, s5) and the three boot dialogs of 2.1.290
@@ -237,10 +283,7 @@ func normaliseKey(s string, mode keyMode) string {
 // isRuleRow: a row whose longest run of `─` is at least max(20, ⌈0.6·cols⌉)
 // runes. It may carry a label.
 func isRuleRow(text string, cols int) bool {
-	need := (cols*6 + 9) / 10
-	if need < 20 {
-		need = 20
-	}
+	need := ruleNeed(cols)
 	run, best := 0, 0
 	for _, r := range text {
 		if r == '─' {
@@ -259,6 +302,29 @@ func isRuleRow(text string, cols int) bool {
 // box's two rules. Dialog sections indent theirs.
 func isBoxRule(r styledRow, cols int) bool {
 	return strings.HasPrefix(r.Text, "─") && isRuleRow(r.Text, cols)
+}
+
+// ruleNeed is the rule threshold at cols: max(20, ⌈0.6·cols⌉) dashes.
+func ruleNeed(cols int) int {
+	return max((cols*6+9)/10, 20)
+}
+
+// isScrolledRule is a box rule of a scrolled box: exactly the `↑ N more` /
+// `↓ N more` label (scrolledCount) at column 0, measured by its TOTAL count
+// of `─`, because in a narrow pane the label splits the run below the
+// threshold. Same threshold as isRuleRow, OR a row drawn across the pane (at
+// least cols-1 runes, trailing spaces trimmed): in a pane under about 35
+// columns the label alone leaves fewer dashes than the threshold, and the
+// label's exact shape is what tells it from text there.
+func isScrolledRule(r styledRow, cols int) bool {
+	if scrolledCount(r, scrolledAboveRe) == 0 && scrolledCount(r, scrolledBelowRe) == 0 {
+		return false
+	}
+	if !strings.HasPrefix(r.Text, "─") {
+		return false
+	}
+	return strings.Count(r.Text, "─") >= ruleNeed(cols) ||
+		utf8.RuneCountInString(strings.TrimRight(r.Text, " ")) >= cols-1
 }
 
 // promptRowStart recognises a prompt row: a `❯` — or, in bash mode, a `!` —
@@ -358,7 +424,7 @@ func parseClaudeScreen(rows []styledRow, cols int) claudeScreen {
 // parseClaudeView reads one locked read of a pane, its cursor included. Every
 // production reader of a live pane's box goes through it.
 func parseClaudeView(v tailView) claudeScreen {
-	return parseClaudeRows(v.Rows, v.Cols, v.Cursor)
+	return parseClaudeRowsFrom(v.Rows, v.Cols, v.Cursor, v.Live)
 }
 
 // placeholderRe is the shape of Claude Code's empty-box suggestion.
@@ -450,15 +516,38 @@ func fakeCursorPlaceholder(r styledRow, top, bottom, skip int) bool {
 }
 
 func parseClaudeRows(rows []styledRow, cols int, cur viewCursor) claudeScreen {
+	return parseClaudeRowsFrom(rows, cols, cur, 0)
+}
+
+// parseClaudeRowsFrom parses rows whose first `live` rows are scrollback read
+// above the viewport (tailView.Live). The box is read from every row, so a box
+// whose top scrolled into history is read whole; the conversation (conv,
+// Prompts, Working) only from LIVE rows above the box's top rule, so a box
+// that fills the viewport leaves no conversation.
+func parseClaudeRowsFrom(rows []styledRow, cols int, cur viewCursor, live int) claudeScreen {
 	var sc claudeScreen
-	top, bottom, ok := findBox(rows, cols)
+	live = min(max(live, 0), len(rows))
+	box, ok := findBox(rows, cols)
 	if ok {
+		top, bottom := box.top, box.bottom
 		sc.BoxVisible = true
-		skip, shell, _ := promptRowStart(rows[top+1])
-		sc.BoxShell = shell
-		sc.BoxText = joinRows(rows[top+1], skip, rows[top+2:bottom])
-		if placeholderAt(sc.BoxText, cur, top, bottom, skip) || fakeCursorPlaceholder(rows[top+1], top, bottom, skip) {
-			sc.BoxText = ""
+		sc.BoxAbove, sc.BoxBelow = box.above, box.below
+		raw := make([]string, 0, bottom-top-1)
+		for _, r := range rows[top+1 : bottom] {
+			raw = append(raw, r.Text)
+		}
+		sc.boxRaw = strings.Join(raw, "\n")
+		if box.above > 0 {
+			// The ❯ row is hidden above the window: every visible row is a
+			// continuation row.
+			sc.BoxText = joinRows(rows[top+1], indentOf(rows[top+1]), rows[top+2:bottom])
+		} else {
+			skip, shell, _ := promptRowStart(rows[top+1])
+			sc.BoxShell = shell
+			sc.BoxText = joinRows(rows[top+1], skip, rows[top+2:bottom])
+			if placeholderAt(sc.BoxText, cur, top, bottom, skip) || fakeCursorPlaceholder(rows[top+1], top, bottom, skip) {
+				sc.BoxText = ""
+			}
 		}
 		sc.BoxKey = inputKey(sc.BoxText)
 		sc.BoxPastes = pasteNs(sc.BoxText)
@@ -467,16 +556,18 @@ func parseClaudeRows(rows []styledRow, cols int, cur viewCursor) claudeScreen {
 				sc.Insert = true
 			}
 		}
-		sc.conv = rows[:top]
-		for i := top - 1; i >= 0 && i >= top-3; i-- {
-			if spinnerRe.MatchString(strings.TrimLeft(plain(rows[i]), " ")) {
-				sc.Working = true
-				sc.spinnerRows = append(sc.spinnerRows, i)
+		if top > live {
+			sc.conv = rows[live:top]
+			for i := top - 1; i >= live && i >= top-3; i-- {
+				if spinnerRe.MatchString(strings.TrimLeft(plain(rows[i]), " ")) {
+					sc.Working = true
+					sc.spinnerRows = append(sc.spinnerRows, i-live)
+				}
 			}
+			sc.Prompts = parsePromptEntries(sc.conv)
 		}
-		sc.Prompts = parsePromptEntries(rows[:top])
 	} else {
-		sc.Dialog, sc.Dismissable = parseDialog(rows, cols)
+		sc.Dialog, sc.Dismissable = parseDialog(rows[live:], cols)
 	}
 	for _, n := range sc.BoxPastes {
 		sc.MaxPaste = max(sc.MaxPaste, n)
@@ -487,6 +578,14 @@ func parseClaudeRows(rows []styledRow, cols int, cur viewCursor) claudeScreen {
 		}
 	}
 	return sc
+}
+
+// indentOf is 2 for a continuation row (two-space indent), else 0.
+func indentOf(r styledRow) int {
+	if strings.HasPrefix(r.Text, "  ") {
+		return 2
+	}
+	return 0
 }
 
 // convKey is the conversation region's content as a submit would change it:
@@ -514,23 +613,41 @@ func convKey(sc claudeScreen) string {
 	return b.String()
 }
 
+// boxSpan is where findBox found the box: the rows of its two rules, and the
+// rows the fullscreen renderer hides above and below its window.
+type boxSpan struct {
+	top, bottom  int
+	above, below int
+}
+
 // findBox scans from the bottom up for the box: a column-0 rule, directly
 // above it zero or more continuation rows (two-space indent, or blank: a typed
 // empty line), above those a `❯` row, and directly above that a second
 // column-0 rule. All of it must hold. The lowest such structure wins.
 //
+// A box taller than the fullscreen renderer lets it be scrolls inside a fixed
+// window (s11): its top rule reads exactly `─── ↑ N more ───` and the `❯` row
+// is hidden above it, so that rule directly above one or more continuation
+// rows is a box too. A lower rule reading `─── ↓ N more ───` hides rows below
+// the window. Both counts are recorded; nothing else about either shape
+// changes.
+//
 // A box-shaped selection dialog — `❯ 1. Red` with numbered options under a
 // rule — is refused when its `Enter to select|confirm` footer is below the
 // lower rule (captures, fact 4): the ❯ row's option shape alone is not enough,
 // because a user may type a numbered list.
-func findBox(rows []styledRow, cols int) (top, bottom int, ok bool) {
+func findBox(rows []styledRow, cols int) (boxSpan, bool) {
 	for b := len(rows) - 1; b >= 2; b-- {
-		if !isBoxRule(rows[b], cols) {
+		if !isBoxRule(rows[b], cols) && !isScrolledRule(rows[b], cols) {
 			continue
 		}
 		j := b - 1
 		for j > 0 && (rows[j].Text == "" || strings.HasPrefix(rows[j].Text, "  ")) {
 			j--
+		}
+		below := scrolledCount(rows[b], scrolledBelowRe)
+		if above := scrolledCount(rows[j], scrolledAboveRe); above > 0 && j < b-1 && isScrolledRule(rows[j], cols) {
+			return boxSpan{top: j, bottom: b, above: above, below: below}, true
 		}
 		if _, _, isPrompt := promptRowStart(rows[j]); !isPrompt || j == 0 || !isBoxRule(rows[j-1], cols) {
 			continue
@@ -538,9 +655,9 @@ func findBox(rows []styledRow, cols int) (top, bottom int, ok bool) {
 		if boxOptionRe.MatchString(plain(rows[j])) && footerBelow(rows[b+1:]) {
 			continue
 		}
-		return j - 1, b, true
+		return boxSpan{top: j - 1, bottom: b, below: below}, true
 	}
-	return 0, 0, false
+	return boxSpan{}, false
 }
 
 func footerBelow(rows []styledRow) bool {
