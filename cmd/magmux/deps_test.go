@@ -39,7 +39,7 @@ const (
 var decidedDependencies = map[string]string{
 	"golang.org/x/sys":  "PTY ioctls",
 	"golang.org/x/term": "raw mode",
-	fsnotifyModule:      "the directory watch claudestate/watch is built on",
+	fsnotifyModule:      "the directory watch of claudestate/watch on every system but darwin",
 	claudestateModule:   "the Claude Code observation library",
 }
 

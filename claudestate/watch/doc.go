@@ -1,7 +1,9 @@
-// Package watch is the library's file-change source: fsnotify behind tt's
+// Package watch is the library's file-change source: a backend behind tt's
 // watch protocol (arm / verify / release), the D8 coalescing window, and the
-// D15 budget recounted on every wave. It is the ONLY importer of fsnotify in
-// the module (guard G10).
+// D15 budget recounted on every wave. The backend is fsnotify, except on
+// darwin, where it is this package's own (backend_darwin.go says why). This is
+// the ONLY importer of fsnotify in the module, and no file of it that builds
+// on darwin is one (guard G10; tests may import it).
 //
 // # The protocol, and who drives it
 //
@@ -21,9 +23,10 @@
 //
 // Arm, Verify and Release are called from ONE goroutine, the coordinator's,
 // and the held set is that goroutine's alone. The event loop is a second
-// goroutine that owns the fsnotify channels, the coalescing state and its one
-// timer. The two share nothing but the fsnotify watcher, whose Add and Remove
-// are its own to synchronise. So there is no lock here (G5).
+// goroutine that receives from the backend's channels and owns the coalescing
+// state and its one timer. The two share nothing but the backend, whose methods
+// may be called from any goroutine. On darwin those methods send the work to a
+// third goroutine, which owns every descriptor. So there is no lock here (G5).
 //
 // # What is never armed
 //
@@ -34,10 +37,11 @@
 //
 // # The claim this package rests on
 //
-// See fsnotify_regression_test.go (G11). On darwin a kqueue watch on a
-// directory does not fire when a file inside it is rewritten in place, and
-// fsnotify compensates by opening a descriptor on every entry. That is a
-// measured library behaviour, not a documented promise, and the registry
-// records are rewritten IN PLACE. If that test ever fails, this package is
-// wrong, not the test.
+// A directory target must report a file inside it that is rewritten in place,
+// because the registry records are rewritten IN PLACE. inotify does that for
+// one watch on the directory. A kqueue watch on a directory does not, so the
+// darwin backend opens a descriptor on every entry.
+// TestAnInPlaceRewriteOfARecordInTheArmedSpineIsOneEvent holds the claim on
+// every system, and fsnotify_regression_test.go (G11) holds it for fsnotify
+// itself. If either ever fails, this package is wrong, not the test.
 package watch

@@ -11,47 +11,47 @@ import (
 
 // G11 (architecture §6). Moved from internal/obs/fswatch with the watcher.
 //
-// TestFsnotifySeesInPlaceWrites is the load-bearing regression test for this
-// whole subsystem's one third-party dependency.
+// TestFsnotifySeesInPlaceWrites pins the one behaviour this package needs from
+// its one third-party dependency.
 //
 // # What it pins
 //
 // Watch a DIRECTORY. Rewrite a file already inside it, in place, with
 // O_WRONLY|O_TRUNC. A WRITE event must arrive.
 //
-// # Why that is not obvious
+// # Where this package depends on it
 //
-// On Darwin the kernel primitive is kqueue, and a kqueue watch on a directory
-// vnode does NOT fire when a child file's contents change. It fires when the
-// directory itself changes — a name added, removed or renamed. By the kernel's
-// rules, the rewrite this test performs is invisible.
+// On linux, where fsnotify is the backend. There inotify reports a write to a
+// file through the watch on its directory.
 //
-// fsnotify compensates. Its kqueue backend opens a descriptor on every entry
-// in a watched directory, and re-scans on directory change so new files are
-// covered too. Its own comment says it does this "to mimic inotify". That is a
-// library behaviour, not a platform guarantee, and nothing in fsnotify's
-// documented API promises it.
+// On darwin the backend is this package's own (backend_darwin.go), and
+// TestAnInPlaceRewriteOfARecordInTheArmedSpineIsOneEvent holds the same claim
+// for it. This test still runs there and checks fsnotify alone. It is not
+// obvious on darwin: a kqueue watch on a directory does NOT fire when a child
+// file's contents change, only when a name is added, removed or renamed.
+// fsnotify compensates by opening a descriptor on every entry of a watched
+// directory. Its own comment says it does this "to mimic inotify"; nothing in
+// its documented API promises it.
 //
 // This matters because the records being watched are rewritten IN PLACE rather
 // than replaced by a rename — measured three independent ways, including the
 // writing tool's own "in place" publish discipline and a captured before/after
-// pair with three rewrites, three in place, none renamed. So the only event
-// this subsystem cares about is precisely the event the kernel does not
-// deliver.
+// pair with three rewrites, three in place, none renamed. So an event for a
+// new name is not enough: the event this subsystem cares about is the write to
+// a file that is already there.
 //
 // # What happens if it is ever wrong
 //
-// The watcher goes SILENT. Not slow, not noisy — silent, with no error
-// anywhere, and every session's state frozen at whatever it was when magmux
-// started. That is indistinguishable from a quiet machine, which is the worst
-// shape a failure can take: the feature reports nothing and looks correct
+// A watcher built on it goes SILENT. Not slow, not noisy — silent, with no
+// error anywhere, and every session's state frozen at whatever it was when
+// magmux started. That is indistinguishable from a quiet machine, which is the
+// worst shape a failure can take: the feature reports nothing and looks correct
 // doing it.
 //
-// So this test exists to fail loudly on the day a future fsnotify stops adding
-// those per-entry watches. It is the entire defence against that version
-// coupling, and it must not be weakened into "some event arrived": an event
-// naming the DIRECTORY is exactly what a raw kqueue would give, and accepting
-// it would make the test pass in the one case it is written to catch.
+// So this test exists to fail loudly on the day a future fsnotify stops
+// reporting those writes. It must not be weakened into "some event arrived": an
+// event naming the DIRECTORY says nothing about the record, and accepting it
+// would make the test pass in the one case it is written to catch.
 func TestFsnotifySeesInPlaceWrites(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "record.json")

@@ -26,7 +26,7 @@
 //	claude                <- model
 //	claude/doctor         <- claude, model, ports
 //	join                  <- claude, model
-//	watch                 <- model, ports, fsnotify   (the ONLY importer of fsnotify)
+//	watch                 <- model, ports, fsnotify   (the ONLY importer of fsnotify; not on darwin)
 //	internal/source       <- claude, model, ports
 //	internal/termev       <- model, ports
 //	verdict               <- internal/termev, stage, model, ports

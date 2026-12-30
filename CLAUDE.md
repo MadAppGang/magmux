@@ -234,8 +234,8 @@ or not magmux started it):
   stage contract a host stage implements), `claude` (the CONTRACT: every decoder
   of Claude Code's files, the one place a Claude literal is spelled), `join` (one
   session per key — K1–K4 from one record's own fields — and one effective
-  status), `watch` (fsnotify, the arm/verify/release protocol and the descriptor
-  budget), `verdict` (the attention ladder), `pipeline` (the coordinator, one
+  status), `watch` (file changes: its own kqueue backend on darwin, fsnotify
+  elsewhere; the arm/verify/release protocol and the descriptor budget), `verdict` (the attention ladder), `pipeline` (the coordinator, one
   actor per session key, the hub, `Exec` and `OnEffects`), `proclive` (the
   `kill(pid,0)` oracle). It reads `sessions/`, `jobs/` and `projects/` under the
   Claude root and is **READ-ONLY** by its own guard (G2): nothing is created,
@@ -1555,9 +1555,13 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   SCROLLBACK (inline), and neither is "no box".** Measured on 2.1.329
   (`s11-overflow-fullscreen`, `s12-overflow-inline`). Fullscreen
   (`CLAUDE_CODE_NO_FLICKER=1`): the box scrolls inside a fixed window whose
-  top rule reads exactly `─── ↑ N more ───` and the `❯` row is hidden;
-  `findBox` takes that rule above continuation rows as a box, a lower rule
-  `─── ↓ M more ───` as rows hidden below, and records `BoxAbove`/`BoxBelow`;
+  top rule reads `─── ↑ N more ───` and the `❯` row is hidden. In a session
+  with an agent (`--agent`) or a name (`-n`) that rule also ends in the agent
+  or session name, `─── ↑ N more ───…─── Explore ─` (`s13-overflow-agent`), and
+  in a narrow pane no dash is left between the two labels
+  (`s14-overflow-agent-narrow`). `findBox` takes that rule above continuation
+  rows as a box, a lower rule `─── ↓ M more ───` (it never carries a name) as
+  rows hidden below, and records `BoxAbove`/`BoxBelow`;
   a labelled rule is measured by its TOTAL `─` count, because in a narrow pane
   the label splits the run. BoxText is the visible window, `BoxShell` is false
   and no placeholder rule applies. A scrolled box is NEVER empty, whatever
@@ -2504,9 +2508,9 @@ Go, the root module — exactly four, held by `cmd/magmux/deps_test.go`
   the last commit touching `claudestate/` until its first tag; see Release).
   `TestClaudestateIsRequiredAndResolvable` keeps the requirement honest;
 - `github.com/fsnotify/fsnotify`, now `// indirect`: only the library's
-  `watch` package imports it. The root pin holds it to the version
-  `claudestate/go.mod` requires, so the measurements below are of the version
-  magmux links.
+  `watch` package imports it, and no file of it that builds on darwin. The
+  root pin holds it to the version `claudestate/go.mod` requires, so the
+  measurements below are of the version magmux links on linux.
 
 The library has its own pin (`claudestate/internal/audit`'s G10): fsnotify
 and its `golang.org/x/sys` and nothing else, with fsnotify imported only by
@@ -2514,38 +2518,54 @@ and its `golang.org/x/sys` and nothing else, with fsnotify imported only by
 panel is raw ANSI written through the pane's own VT parser rather than a TUI
 library, which is what keeps that true.
 
-The zero-third-party rule was lifted once, deliberately, for fsnotify. On
-Darwin a kqueue watch on a directory does **not** fire when a file inside it
-changes content, and the records the library watches are rewritten IN PLACE
-rather than replaced by a rename — so the only event that matters is the one
-the kernel does not deliver. fsnotify's kqueue backend compensates by opening a
-descriptor on every entry of a watched directory ("to mimic inotify"), which is
-measured behaviour of the library and not a documented promise. Hand-rolling it
-costs the same descriptors and owns the bug.
+The zero-third-party rule was lifted once, deliberately, for fsnotify. The
+records the library watches are rewritten IN PLACE rather than replaced by a
+rename, so the event that matters is a write to a file that is already in a
+watched directory. inotify reports it through the watch on the directory.
+kqueue does **not**: there a watch on a directory fires only when a name in it
+is added, removed or renamed, so every entry needs a descriptor of its own.
+fsnotify's kqueue backend opens those too, but it leaks descriptors and can
+hang the process (below). So on darwin the library uses its own backend,
+`claudestate/watch/backend_darwin.go`, and links no fsnotify.
 
-That makes the dependency version-coupled, so three tests hold it, all in the
-library now: `TestFsnotifySeesInPlaceWrites` (G11, `claudestate/watch`) fails loudly if a future fsnotify stops adding
-per-entry watches (the alternative is a watcher that goes silent with no error
-anywhere), `TestRepeatedStartStopLeaksNoDescriptor` covers the second measured
-behaviour below (G12), and the library's pin test fails if its fsnotify version
-drifts from the one the regression tests name; the root's fails if a fifth
-module appears, or if the root links a different fsnotify from the library's.
+These tests hold it, all in the library:
+`TestAnInPlaceRewriteOfARecordInTheArmedSpineIsOneEvent` holds the in-place
+write for the backend of each system, and `TestFsnotifySeesInPlaceWrites`
+(G11) for fsnotify itself. The alternative is a watcher that goes silent with
+no error anywhere. `TestStopClosesEveryWatchedDescriptor` and
+`TestReleaseClosesEveryWatchedDescriptor` count the descriptors open on each
+watched file. `TestWatchDoesNotUseFsnotifyOnDarwin` keeps fsnotify out of the
+darwin build. The library's pin test fails if its fsnotify version drifts from
+the one the regression tests name; the root's fails if a fifth module appears,
+or if the root links a different fsnotify from the library's.
 
-- **`fsnotify.Watcher.Close()` alone LEAKS every descriptor it opened, and the
-  fix is to drain `Events` until it closes.** Measured against raw fsnotify with
-  no magmux code involved: 20 × (`NewWatcher`, `Add`, `Close`) on a
-  three-record directory takes the process's lowest free descriptor from 4 to
-  85, and three seconds later it has settled only to 81 — the descriptors are
-  not coming back. Draining `Events` until the channel closes releases every
-  one: the same 20 cycles move it by zero. The cost scales with directory
-  ENTRIES, because the kqueue backend opens one per entry, so the registry's 34
-  records make it ~34 per cycle against a macOS soft `RLIMIT_NOFILE` of 256 in a
-  process that already holds a descriptor per PTY. `closeAndDrain` in
-  `claudestate/watch/watch.go` is the whole of the mitigation, and its 2 s
-  bound is deliberate: a future fsnotify that never closes the channel must cost
-  a pause, not a hung `Stop`. The failure this prevents is not a slow watcher —
-  it is magmux failing to open something else entirely, much later, for no
-  visible reason.
+- **fsnotify's kqueue backend shares its descriptors between two goroutines,
+  and no order of its public calls is safe.** Measured on v1.9.0.
+  *It leaks.* `Close` marks the watcher closed first, so its own `Remove`
+  calls do nothing, and every watched directory and file stays open: 1200 of
+  1200 start/stop cycles. Draining `Events` until it closes does NOT release
+  them. It only waits for the reader goroutine, which closes the kqueue and
+  its pipe. The lowest free descriptor number does not show the leak either,
+  because a leaked file can sit above it: count by device and inode.
+  *It can hang.* `Remove` closes a descriptor on the caller's goroutine, while
+  the reader registers every entry of a changed directory again. A
+  registration holds a reference to the open file. One that lands after the
+  close has dropped the descriptor's registrations makes `close(2)` wait for
+  ever: no signal ends the thread, and the process cannot exit. Measured on
+  GitHub's macOS runners: releasing a directory right after a file was created
+  in it, with the watcher running, hung in 6 of 6 jobs, after 69 to 1265
+  cycles. `Remove` before `Close` can hang; `Close` before `Remove` leaks.
+
+- **So in `backend_darwin.go` ONE goroutine owns every descriptor.** It does
+  every open, every registration, every read of the kqueue and every close;
+  callers send it commands and wait. A descriptor is registered once, right
+  after it was opened, and a path that is already watched is compared, never
+  registered again. A watch ends with a plain close. Never touch a watched
+  descriptor from a second goroutine, not even to close it. The cost is one
+  descriptor per directory ENTRY, against a macOS soft `RLIMIT_NOFILE` of 256
+  in a process that already holds a descriptor per PTY. The failure all this
+  prevents is not a slow watcher: it is magmux failing to open something else
+  entirely, much later, for no visible reason, or never exiting.
 
 The pilot is separate and out-of-process by design: it is TypeScript
 (`@earendil-works/pi-coding-agent`, run with bun), talks to magmux only over

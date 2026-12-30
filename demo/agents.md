@@ -20,7 +20,7 @@ The **session** is staged: one registry record `demo/agents.sh` writes and
 rewrites, carrying the pid of its own pane process. That is all.
 
 Everything else is the shipped code, reached exactly as a live session reaches
-it: the registry source and its fsnotify watch, the per-session actor and its
+it: the registry source and its file watch, the per-session actor and its
 middleware chain, the notify stage and its one-shot alarm, the audit writer,
 the socket pane table, the ancestry walk, and the actuation gate.
 
@@ -123,7 +123,7 @@ sweep:
 
 ```
 a registry record changes
-  └─ fsnotify wakes the source (no polling)
+  └─ the file watch wakes the source (no polling)
        └─ that session's actor goroutine runs its chain
             ├─ pane gate    which pane, if any
             ├─ claudecode   subagents, API errors, colour

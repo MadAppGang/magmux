@@ -14,6 +14,11 @@ package audit
 // watch/ may import. It does not test for a go.work file: a developer's
 // uncommitted go.work is the documented workflow, and "not committed" is a git
 // fact CI checks.
+//
+// One more rule holds for darwin: no non-test file of watch/ that builds there
+// imports fsnotify. Its kqueue backend opens, registers and closes the same
+// descriptors from two goroutines, which leaves descriptors open and can make
+// a close wait for ever. watch/ has its own backend there.
 
 import (
 	"fmt"
@@ -145,6 +150,63 @@ func importProblems(files []file, state pinState) []finding {
 		}
 	}
 	return out
+}
+
+// darwinFsnotifyFindings: a non-test file of watch/ that builds on darwin and
+// imports fsnotify.
+func darwinFsnotifyFindings(t *testing.T, files []file) []finding {
+	t.Helper()
+	var out []finding
+	for _, f := range nonTest(files) {
+		if f.Dir != "watch" && !strings.HasPrefix(f.Dir, "watch/") {
+			continue
+		}
+		for _, imp := range f.AST.Imports {
+			if p, _ := strconv.Unquote(imp.Path.Value); p == fsnotifyModule && buildsOn(t, f, "darwin") {
+				out = append(out, finding{File: f.Rel, Line: lineOf(f, imp.Pos()), Rule: "G10 no-fsnotify-on-darwin",
+					Detail: "imports fsnotify and builds on darwin, where its two goroutines share descriptors; use backend_darwin.go's backend"})
+			}
+		}
+	}
+	return out
+}
+
+func TestWatchDoesNotUseFsnotifyOnDarwin(t *testing.T) {
+	files := loadModule(t)
+	requireScanned(t, nonTest(files), "watch/watch.go", "watch/backend_darwin.go", "watch/backend_fsnotify.go")
+	if got := darwinFsnotifyFindings(t, files); len(got) != 0 {
+		t.Fatalf("fsnotify in the darwin build of watch/:\n%s", format(got))
+	}
+}
+
+func TestTheDarwinFsnotifyGuardReadsTheFileNameAndTheBuildLine(t *testing.T) {
+	const imp = "package watch\nimport \"github.com/fsnotify/fsnotify\"\nvar _ = fsnotify.Create\n"
+	const renamed = "package watch\nimport fsn \"github.com/fsnotify/fsnotify\"\nvar _ = fsn.Create\n"
+	cases := []struct {
+		name, rel, src string
+		want           int
+	}{
+		{"no suffix and no build line", "watch/zz.go", imp, 1},
+		{"a darwin suffix", "watch/zz_darwin.go", imp, 1},
+		{"a darwin and architecture suffix", "watch/zz_darwin_arm64.go", imp, 1},
+		{"a darwin build line", "watch/zz.go", "//go:build darwin && amd64\n\n" + imp, 1},
+		{"a darwin build line for cgo", "watch/zz.go", "//go:build darwin && cgo\n\n" + imp, 1},
+		{"a darwin build line without cgo", "watch/zz.go", "//go:build darwin && !cgo\n\n" + imp, 1},
+		{"a unix build line", "watch/zz.go", "//go:build unix\n\n" + imp, 1},
+		{"a renamed import", "watch/zz.go", renamed, 1},
+		{"a package below watch/", "watch/sub/zz.go", imp, 1},
+		{"a linux suffix", "watch/zz_linux.go", imp, 0},
+		{"a linux build line", "watch/zz.go", "//go:build linux\n\n" + imp, 0},
+		{"a build line that excludes darwin", "watch/zz.go", "//go:build !darwin\n\n" + imp, 0},
+		{"a darwin suffix that a build line excludes", "watch/zz_darwin.go", "//go:build !darwin\n\n" + imp, 0},
+		{"a test file", "watch/zz_darwin_test.go", imp, 0},
+		{"no import", "watch/zz_darwin.go", "package watch\n// github.com/fsnotify/fsnotify\n", 0},
+	}
+	for _, c := range cases {
+		if got := darwinFsnotifyFindings(t, []file{snippet(t, c.rel, c.src)}); len(got) != c.want {
+			t.Errorf("%s: %d findings, want %d:\n%s", c.name, len(got), c.want, format(got))
+		}
+	}
 }
 
 func TestTheDependencySetIsExactlyWhatWasDecided(t *testing.T) {

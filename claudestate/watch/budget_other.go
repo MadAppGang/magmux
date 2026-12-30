@@ -4,6 +4,10 @@ package watch
 
 import "errors"
 
+// costsEntries is not a measurement here. On the BSDs it is wrong: fsnotify's
+// kqueue backend opens every entry of a watched directory. That backend can
+// also leave descriptors open, or hang, when a watch ends while its directory
+// changes. These systems are not supported.
 const costsEntries = false
 
 // The library is built and tested on darwin and linux only (CI's matrix).

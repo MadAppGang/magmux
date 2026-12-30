@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// costsEntries: fsnotify's kqueue backend opens a descriptor for every entry
-// of a watched directory, including entries created after the arm.
+// costsEntries: the darwin backend opens a descriptor for every file and
+// directory in a watched directory, including those created after the arm.
 const costsEntries = true
 
 func runtimeBudget(b Budget) (Budget, error) {

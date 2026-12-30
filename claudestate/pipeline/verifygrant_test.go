@@ -9,6 +9,7 @@ package pipeline
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -148,6 +149,23 @@ func TestAnUnarmedPathSharedByTwoSessionsIsCountedOnce(t *testing.T) {
 		}
 		if r.State != model.SourceDegraded || !strings.Contains(r.Detail, "1 targets could not be armed") {
 			t.Fatalf("the Watch row is %+v, want degraded and counting the one shared path once", r)
+		}
+	}
+}
+
+// WRONG: one lasting watch problem carried twice by one delivery. Verify runs
+// twice in a cycle, and a target that stays held can fail in both.
+func TestOneWatchProblemInTwoReportsIsCarriedOnce(t *testing.T) {
+	limit := model.Problem{Scope: model.ScopeWatch, Kind: model.ProblemWatchLimit, Path: "/a", Detail: "EMFILE"}
+	path, kind, detail := limit, limit, limit
+	path.Path, kind.Kind, detail.Detail = "/b", model.ProblemWatchArm, "ENOSPC"
+	c, cs := &coordinator{}, &cycleState{}
+	c.mergeArm(cs, watch.ArmReport{Failed: []model.Problem{limit}})
+	c.mergeArm(cs, watch.ArmReport{Failed: []model.Problem{limit, path, kind, detail}})
+	want := []model.Problem{limit, path, kind, detail}
+	for name, got := range map[string][]model.Problem{"delivery": cs.problems, "report": cs.arm.Failed} {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the %s carries %v, want %v", name, got, want)
 		}
 	}
 }
