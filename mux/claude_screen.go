@@ -151,13 +151,17 @@ var (
 	spinnerRe = regexp.MustCompile(`^[·✢✳✶✻✽*●∗]\s+[A-Z][\w'-]*…`)
 	// scrolledAboveRe / scrolledBelowRe are the box rules of the fullscreen
 	// renderer when the box holds more rows than it shows (s11): a rule
-	// labelled with the number of wrapped rows hidden above / below.
-	scrolledAboveRe = regexp.MustCompile(`^─+ ↑ ([0-9]+) more ─+\s*$`)
+	// labelled with the number of wrapped rows hidden above / below. The top
+	// rule may also carry the session's agent or session name, closed by
+	// dashes; in a narrow pane no dash is left between the two labels. The
+	// lower rule never carries a name (s13, s14).
+	scrolledAboveRe = regexp.MustCompile(`^─+ ↑ ([0-9]+) more (?:─+|─* \S.* ─+)\s*$`)
 	scrolledBelowRe = regexp.MustCompile(`^─+ ↓ ([0-9]+) more ─+\s*$`)
 )
 
-// scrolledCount is N of a `─── ↑ N more ───` (re) box rule, 0 when the rule
-// is not one.
+// scrolledCount is N of a scrolled box's rule as re reads it (`─── ↑ N more ───`,
+// the top one with or without a name after the label), 0 when the row is not
+// one.
 func scrolledCount(r styledRow, re *regexp.Regexp) int {
 	m := re.FindStringSubmatch(strings.ReplaceAll(r.Text, " ", " "))
 	if m == nil {
@@ -310,12 +314,13 @@ func ruleNeed(cols int) int {
 }
 
 // isScrolledRule is a box rule of a scrolled box: exactly the `↑ N more` /
-// `↓ N more` label (scrolledCount) at column 0, measured by its TOTAL count
-// of `─`, because in a narrow pane the label splits the run below the
-// threshold. Same threshold as isRuleRow, OR a row drawn across the pane (at
-// least cols-1 runes, trailing spaces trimmed): in a pane under about 35
-// columns the label alone leaves fewer dashes than the threshold, and the
-// label's exact shape is what tells it from text there.
+// `↓ N more` label (scrolledCount), plus the optional agent or session name on
+// the top rule, at column 0, measured by its TOTAL count of `─`, because in a
+// narrow pane the labels split the run below the threshold. Same threshold as
+// isRuleRow, OR a row drawn across the pane (at least cols-1 runes, trailing
+// spaces trimmed): in a pane under about 35 columns the label alone leaves
+// fewer dashes than the threshold, and the label's exact shape is what tells
+// it from text there.
 func isScrolledRule(r styledRow, cols int) bool {
 	if scrolledCount(r, scrolledAboveRe) == 0 && scrolledCount(r, scrolledBelowRe) == 0 {
 		return false
@@ -626,11 +631,12 @@ type boxSpan struct {
 // column-0 rule. All of it must hold. The lowest such structure wins.
 //
 // A box taller than the fullscreen renderer lets it be scrolls inside a fixed
-// window (s11): its top rule reads exactly `─── ↑ N more ───` and the `❯` row
-// is hidden above it, so that rule directly above one or more continuation
-// rows is a box too. A lower rule reading `─── ↓ N more ───` hides rows below
-// the window. Both counts are recorded; nothing else about either shape
-// changes.
+// window (s11): its top rule reads `─── ↑ N more ───`, with the agent or
+// session name before the closing dash when there is one (s13, s14), and the
+// `❯` row is hidden above it, so that rule directly above one or more
+// continuation rows is a box too. A lower rule reading `─── ↓ N more ───`
+// hides rows below the window. Both counts are recorded; nothing else about
+// either shape changes.
 //
 // A box-shaped selection dialog — `❯ 1. Red` with numbered options under a
 // rule — is refused when its `Enter to select|confirm` footer is below the

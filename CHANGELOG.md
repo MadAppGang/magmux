@@ -9,6 +9,23 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
+## [0.20.9] - 2026-12-30
+
+### Fixed
+
+- **A multi-line prompt that outgrows Claude Code's input box is now
+  delivered when the session runs an agent or has a name.** With `--agent`
+  or a session name (`-n`), Claude Code writes that name into the top rule
+  of its input box. Once the box scrolled in the fullscreen renderer, the
+  rule read `─── ↑ N more ───…─── Explore ─`. magmux accepted only
+  dashes after the label, saw no box, and the send was refused with
+  `busy`/`no_input_box`. magmux now reads that rule with or without a name,
+  so the whole prompt is typed, verified and submitted as in a session
+  without one. One limit remains: in a pane too narrow for the name's rule,
+  magmux still finds no box while the box is not scrolled, so a send there
+  is still refused. Measured at 40 and 60 columns with a 44-character agent
+  name, and at 24 columns with `Explore`. Recorded on Claude Code 2.1.358.
+
 ## [0.20.8] - 2026-12-10
 
 ### Fixed
