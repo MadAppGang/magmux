@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -43,6 +44,12 @@ const (
 	// minCycles is how many cycles a case must do. A case that does fewer has
 	// tried too few interleavings for its silence to mean anything.
 	minCycles = 200
+	// After a churn the watcher counts as at rest when it has reported nothing for
+	// restFor, many times its coalescing window. settleWithin bounds each wait for
+	// that, and the wait for the events of the last rewrites. It is below hungAfter.
+	restFor      = 10 * DefaultWindow
+	settleWithin = 10 * time.Second
+	settleRounds = 3
 )
 
 func TestStress(t *testing.T) {
@@ -53,6 +60,7 @@ func TestStress(t *testing.T) {
 			t.Fatalf("WATCH_STRESS_FOR: %v", err)
 		}
 	}
+	t.Run("rule", testPassing)
 	for _, c := range []struct {
 		name string
 		run  func(s *stress, d time.Duration)
@@ -84,10 +92,12 @@ type stress struct {
 	n     int           // cycles done, and so the number of the one running
 	beats chan int      // to the watchdog: a cycle begins
 	w     *Watcher      // the current one; those before it have stopped
+	hear  func()        // ends the taking of w's events: the caller gets those from then on. Once for each w.
 	files []watchedFile // every file the watcher may have opened
 	// The descriptors in use when the case began: with no watcher, and with one
 	// that holds nothing.
 	none, idle map[int]bool
+	passed     int // problems of Verify that verifyBesideChurn let pass
 }
 
 func newStress(t *testing.T, name string) *stress {
@@ -233,8 +243,22 @@ func (s *stress) begin() {
 		s.t.Fatalf("cycle %d: Start: %v", s.n, err)
 	}
 	s.w = w
+	enough, ended := make(chan struct{}), make(chan struct{})
+	s.hear = func() {
+		close(enough)
+		<-ended
+	}
 	go func() {
-		for range w.Events() {
+		defer close(ended)
+		for {
+			select {
+			case _, ok := <-w.Events():
+				if !ok {
+					return
+				}
+			case <-enough:
+				return
+			}
 		}
 	}()
 }
@@ -265,6 +289,169 @@ func (s *stress) verify() {
 	if rep := s.w.Verify(); len(rep.Failed) != 0 {
 		s.t.Fatalf("cycle %d: Verify: %+v", s.n, rep)
 	}
+}
+
+// verifyBesideChurn is verify, but it lets the problems pass that the churn
+// itself can cause. settle then shows that none of them lasts.
+func (s *stress) verifyBesideChurn() {
+	s.t.Helper()
+	rep := s.w.Verify()
+	if !passing(rep.Failed, s.w.Holds) {
+		s.t.Fatalf("cycle %d: Verify: %+v", s.n, rep)
+	}
+	s.passed += len(rep.Failed)
+}
+
+// passing reports whether every problem of a Verify is one that can come from a
+// name that changes while it is looked up. macOS can answer EINVAL to a stat or an
+// open of a name that is a link when the lookup starts and a file when it ends. If
+// the watcher finds a file there before and after, it cannot know about the link.
+// It reports the error, keeps the directory, and looks again at the next Verify.
+//
+// So the directory must still be held, and the error must be about a name in it
+// that the churn makes a link of. The whole text is compared.
+func passing(failed []model.Problem, holds func(dir string) bool) bool {
+	for _, p := range failed {
+		if p.Scope != model.ScopeWatch || p.Kind != model.ProblemWatchArm || !holds(p.Path) {
+			return false
+		}
+		var details []string
+		for _, name := range churnNames {
+			for _, op := range []string{"stat", "open"} {
+				err := fs.PathError{Op: op, Path: filepath.Join(p.Path, name), Err: syscall.EINVAL}
+				details = append(details, err.Error())
+			}
+		}
+		if !slices.Contains(details, p.Detail) {
+			return false
+		}
+	}
+	return true
+}
+
+func testPassing(t *testing.T) {
+	const dir, other, dropped = "/r/d0", "/r/d1", "/r/d2"
+	holds := func(path string) bool { return path == dir || path == other }
+	at := func(target, op, path string, err error) model.Problem {
+		return model.Problem{
+			Scope: model.ScopeWatch, Kind: model.ProblemWatchArm, Path: target,
+			Detail: (&fs.PathError{Op: op, Path: path, Err: err}).Error(),
+		}
+	}
+	entry := at(dir, "stat", dir+"/3", syscall.EINVAL)
+	limit := entry
+	limit.Kind = model.ProblemWatchLimit
+	elsewhere := entry
+	elsewhere.Scope = model.ScopeHost
+	longer := entry
+	longer.Detail += ": and more"
+	for _, c := range []struct {
+		name   string
+		failed []model.Problem
+		want   bool
+	}{
+		{"none", nil, true},
+		{"an entry, by stat", []model.Problem{entry}, true},
+		{"an entry, by open", []model.Problem{at(dir, "open", dir+"/3", syscall.EINVAL)}, true},
+		{"an entry in each of two directories", []model.Problem{entry, at(other, "stat", other+"/7", syscall.EINVAL)}, true},
+		{"the directory itself", []model.Problem{at(dir, "stat", dir, syscall.EINVAL)}, false},
+		{"a listing of the directory", []model.Problem{at(dir, "open", dir, syscall.EINVAL)}, false},
+		{"another error on an entry", []model.Problem{at(dir, "stat", dir+"/3", syscall.EIO)}, false},
+		{"no descriptors left", []model.Problem{at(dir, "open", dir+"/3", syscall.EMFILE)}, false},
+		{"a look at the link itself", []model.Problem{at(dir, "lstat", dir+"/3", syscall.EINVAL)}, false},
+		{"a registration", []model.Problem{at(dir, "watch", dir+"/3", syscall.EINVAL)}, false},
+		{"a name that is never a link", []model.Problem{at(dir, "stat", dir+"/"+keptName, syscall.EINVAL)}, false},
+		{"an entry of another directory", []model.Problem{at(dir, "stat", other+"/3", syscall.EINVAL)}, false},
+		{"a directory that is not held any more", []model.Problem{at(dropped, "stat", dropped+"/3", syscall.EINVAL)}, false},
+		{"another kind", []model.Problem{limit}, false},
+		{"another scope", []model.Problem{elsewhere}, false},
+		{"a longer text", []model.Problem{longer}, false},
+		{"a mix", []model.Problem{entry, at(other, "stat", other+"/3", syscall.EIO)}, false},
+		{"a mix, the other way round", []model.Problem{at(other, "stat", other+"/3", syscall.EIO), entry}, false},
+		{"a mix with the directory itself", []model.Problem{entry, at(other, "stat", other, syscall.EINVAL)}, false},
+	} {
+		if got := passing(c.failed, holds); got != c.want {
+			t.Errorf("%s: passing is %v, want %v: %v", c.name, got, c.want, c.failed)
+		}
+	}
+}
+
+// rest waits until the watcher has nothing more to report.
+func (s *stress) rest() {
+	s.t.Helper()
+	for end := time.Now().Add(settleWithin); time.Now().Before(end); {
+		select {
+		case _, ok := <-s.w.Events():
+			if !ok {
+				s.t.Fatal("after the churn: the watcher has stopped")
+			}
+		case <-time.After(restFor):
+			return
+		}
+	}
+	s.t.Fatalf("after the churn: the watcher still reports changes after %v", settleWithin)
+}
+
+// settle fails the case if anything of a churn lasts. The churn has ended, and
+// the watcher was armed on dirs while it ran. Now no Verify may fail, every
+// directory must be held, and every file in them must have its descriptor and be
+// reported when it is rewritten.
+//
+// It waits before each Verify, because a listing that started during the churn can
+// still fail, and only the Verify after that makes up for it.
+func (s *stress) settle(dirs []string) {
+	s.t.Helper()
+	s.hear()
+	for range settleRounds {
+		s.beats <- s.n
+		s.rest()
+		s.verify()
+	}
+	s.beats <- s.n
+	s.rest() // the last Verify can have found something new too
+
+	var files []string
+	for _, dir := range dirs {
+		if !s.w.Holds(dir) {
+			s.t.Fatalf("after the churn: %s is not held", dir)
+		}
+		list, err := os.ReadDir(dir)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		for _, e := range list {
+			if e.Type().IsRegular() {
+				files = append(files, filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	requireDescriptors(s.t, "after the churn", identify(s.t, slices.Concat(dirs, files)...), 1)
+
+	s.beats <- s.n
+	unseen := map[string]bool{}
+	for _, path := range files {
+		unseen[path] = true
+		if err := os.WriteFile(path, []byte("after"), 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	late := time.NewTimer(settleWithin)
+	defer late.Stop()
+	for len(unseen) > 0 {
+		select {
+		case ev, ok := <-s.w.Events():
+			if !ok || ev.Err != nil {
+				s.t.Fatalf("after the churn: the events ended or failed: %+v", ev)
+			}
+			for _, path := range ev.Paths {
+				delete(unseen, path)
+			}
+		case <-late.C:
+			s.t.Fatalf("after the churn: %d of %d files were rewritten and not reported: %v",
+				len(unseen), len(files), slices.Sorted(maps.Keys(unseen)))
+		}
+	}
+	s.beats <- s.n
 }
 
 func stressDir(path string) model.WatchTarget {
@@ -333,8 +520,15 @@ func stressReplace(s *stress, d time.Duration) {
 	})
 }
 
+// churnNames are the names in each directory that a churn changes. Each can be a
+// file, a link or nothing. keptName is a file it leaves alone.
+var churnNames = []string{"0", "1", "2", "3", "4", "5", "6", "7"}
+
+const keptName = "kept.json"
+
 // stressChurn arms and releases directories while another goroutine changes
-// what is in them, and what the links in them lead to.
+// what is in them, and what the links in them lead to. At the end it holds all of
+// them, so that settle finds each as the churn left it.
 func stressChurn(s *stress, d time.Duration) {
 	elsewhere := filepath.Join(s.root, "elsewhere.jsonl")
 	if err := os.WriteFile(elsewhere, []byte("x"), 0o600); err != nil {
@@ -342,37 +536,44 @@ func stressChurn(s *stress, d time.Duration) {
 	}
 	s.files = identify(s.t, elsewhere)
 	var dirs []string
+	var all []model.WatchTarget
 	for i := range 4 {
-		dirs = append(dirs, recordsIn(s.t, filepath.Join(s.root, fmt.Sprint("d", i)))[0])
+		made := recordsIn(s.t, filepath.Join(s.root, fmt.Sprint("d", i)), keptName)
+		s.files = append(s.files, identify(s.t, made...)...)
+		dirs = append(dirs, made[0])
+		all = append(all, stressDir(made[0]))
 	}
-	s.files = append(s.files, identify(s.t, dirs...)...)
 	s.begin()
 
 	got := besideChurn(dirs, elsewhere, func() {
 		s.cycles(d, func() {
 			var want []model.WatchTarget
-			for i, dir := range dirs {
+			for i, target := range all {
 				if s.n>>i&1 == 0 {
-					want = append(want, stressDir(dir))
+					want = append(want, target)
 				}
 			}
 			s.w.Release(want)
-			s.verify()
+			s.verifyBesideChurn()
 			s.arm(want...)
 			if s.n%100 == 99 {
 				s.w.Stop()
 				s.begin()
 			}
 		})
+		s.arm(all...)
+		s.verifyBesideChurn()
 	})
 	s.files = append(s.files, got.files...)
 	if got.err != nil {
 		s.t.Fatalf("changing the files: %v", got.err)
 	}
 	s.say("%d file operations beside the cycles", got.ops)
+	s.say("%d passing EINVAL from Verify", s.passed)
 	if got.ops < minCycles {
 		s.t.Fatalf("only %d file operations, want %d at least", got.ops, minCycles)
 	}
+	s.settle(dirs)
 }
 
 // churned is what a churn did: the files it made, and the error that ended it.
@@ -439,7 +640,7 @@ func churn(dirs []string, elsewhere string, stop <-chan struct{}) (did churned) 
 			return did
 		default:
 		}
-		path := filepath.Join(dirs[r.Intn(len(dirs))], fmt.Sprint(r.Intn(8)))
+		path := filepath.Join(dirs[r.Intn(len(dirs))], churnNames[r.Intn(len(churnNames))])
 		switch r.Intn(8) {
 		case 0, 1:
 			did.err = put(path)

@@ -9,6 +9,23 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
+## [Unreleased]
+
+The fix below is in the `claudestate` library and needs its next version,
+v0.1.3. magmux still pins v0.1.2, so tag the library and raise the pin before
+the release.
+
+### Fixed
+
+- **On macOS, an old answer about a link no longer holds up the watcher.** This
+  concerns `magmux agents` and a magmux started with `MAGMUX_AGENTS=1`. magmux
+  looks again at links that lead nowhere, beside the watcher. If a folder was
+  replaced and watched again while such a look was running, the answer for the
+  old folder was used for the new one, and the watcher followed a link that
+  nobody had checked. If the disk behind that link did not answer, changes to
+  all other files went unseen until it did. An answer now counts only for the
+  folder watch that asked for it.
+
 ## [0.20.11] - 2026-12-31
 
 ### Fixed

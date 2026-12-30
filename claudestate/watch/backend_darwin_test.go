@@ -1160,7 +1160,7 @@ func TestStopDoesNotWaitForALookAtALink(t *testing.T) {
 		return held(path)
 	}
 	mustArm(t, w, spine(dir))
-	<-looks // the listing's
+	within(t, "the listing's look at the next link", func() { <-looks })
 	hold()
 	within(t, "Verify", func() { w.Verify() })
 	within(t, "the look at the link", func() { <-began })
@@ -1733,6 +1733,38 @@ func TestAFileThatTakesALinksNameWhileItIsFollowedIsWatched(t *testing.T) {
 	}
 }
 
+// WRONG: the same change being a fault of the directory because the open met it and
+// not the stat.
+func TestAFileThatTakesALinksNameWhileItIsOpenedIsWatched(t *testing.T) {
+	dir, link, _ := linkOut(t)
+	o := testOwner(t)
+	met := false
+	o.b.open = func(path string) (int, error) {
+		if path != link || met {
+			return syscall.Open(path, syscall.O_EVTONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+		}
+		met = true
+		if err := os.Remove(link); err != nil {
+			t.Error(err)
+		}
+		rewrite(t, link, "{}")
+		return -1, syscall.EINVAL
+	}
+	if err := o.add(dir); err != nil {
+		t.Fatal(err)
+	}
+	tg := o.targets[dir]
+	if e := tg.entries[filepath.Base(link)]; !met || e == nil || e.fd != noFD || e.lost || tg.stale || len(o.errs) != 0 {
+		t.Fatalf("the open met the change: %v, the entry is %+v, stale %v, errors %v; want one that is not watched yet and nothing wrong", met, e, tg.stale, o.errs)
+	}
+	o.collect(nextBatch(t, o))
+	if e := tg.entries[filepath.Base(link)]; e.fd == noFD || e.lost || e.link || !slices.Equal(o.names, []string{link}) {
+		t.Fatalf("the entry is %+v and %v was reported, want the file watched and %s", e, o.names, link)
+	}
+	requireDescriptors(t, "after the next listing", identify(t, link), 1)
+	requireTrueMap(t, o)
+}
+
 // The listing can have seen a file, and a link has its name by the time of the
 // stat.
 func TestALinkThatTakesAFilesNameWhileItIsLookedAtIsLost(t *testing.T) {
@@ -1781,6 +1813,206 @@ func lookAgain(t *testing.T, o *owner) (answer command) {
 		t.Fatal("the look at the link sent no answer")
 	}
 	return answer
+}
+
+// inLook reports whether the caller runs in the goroutine of a look at lost links,
+// and not in the owner's.
+func inLook() bool {
+	buf := make([]byte, 1<<16)
+	return bytes.Contains(buf[:runtime.Stack(buf, false)], []byte(".(*backend).look"))
+}
+
+// replacedDuringALook arms targets and the directory of a lost link. While a look
+// has found the link's file and has not said so yet, another directory with a lost
+// link of the same name takes the path and is armed. The file the new link leads to
+// is new.
+//
+// answer lets that look go on. looks has a value for each look at the link. byOwner
+// is called at each stat of the link by the owner after the second Arm.
+func replacedDuringALook(t *testing.T, byOwner func(), targets ...model.WatchTarget) (w *Watcher, clk *ports.FakeClock, dir, link, file string, answer func(), looks chan struct{}) {
+	t.Helper()
+	dir, link, old := linkOut(t)
+	file = old + ".new"
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	w, clk = start(t, roomy)
+	looks = make(chan struct{}, 100)
+	let, armed := make(chan struct{}), make(chan struct{})
+	w.fsw.stat = func(path string) (identity, fs.FileInfo, error) {
+		id, fi, err := identityOf(path)
+		if path != link {
+			return id, fi, err
+		}
+		if inLook() {
+			looks <- struct{}{}
+			<-let
+			return id, fi, err
+		}
+		select {
+		case <-armed:
+			byOwner()
+		default:
+		}
+		return id, fi, err
+	}
+	answered := false
+	answer = func() {
+		if !answered {
+			answered = true
+			close(let)
+		}
+	}
+	t.Cleanup(answer)
+
+	targets = append(targets, spine(dir))
+	mustArm(t, w, targets...)
+	rewrite(t, old, "{}")
+	within(t, "Verify", func() { w.Verify() })
+	within(t, "the look at the link", func() { <-looks })
+
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, dir)
+	symlinkTo(t, file, link)
+	requireReported(t, w, clk, dir)
+	if rep := mustArm(t, w, targets...); rep.Armed != 1 {
+		t.Fatalf("Arm: %+v; want the new directory armed", rep)
+	}
+	close(armed)
+	return w, clk, dir, link, file, answer, looks
+}
+
+// WRONG: the owner following a link that no look found, because of an answer about
+// another directory that had the same path. If the file system behind the new link
+// does not answer, every watch is silent and every call waits.
+func TestAnAnswerAboutAReplacedDirectoryIsNotFollowed(t *testing.T) {
+	other := recordsIn(t, tempDir(t), "1.json")
+	followed, let := make(chan struct{}, 100), make(chan struct{})
+	w, clk, _, _, _, answer, _ := replacedDuringALook(t, func() {
+		followed <- struct{}{}
+		<-let
+	}, spine(other[0]))
+	released, releasing := make(chan struct{}), false
+	t.Cleanup(func() { // before Stop, which waits for the owner
+		close(let)
+		if releasing {
+			within(t, "Release, with nothing to wait for,", func() { <-released })
+		}
+	})
+
+	answer()
+	within(t, "the end of the look", func() {
+		for len(w.fsw.looking) > 0 && len(followed) == 0 {
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if n := len(followed); n != 0 {
+		t.Errorf("the owner followed the new link %d times because of the old answer", n)
+	}
+	rewrite(t, other[1], "{}")
+	if noTimerWithin(clk, eventWait) == nil {
+		t.Errorf("the rewrite of %s is not reported", other[1])
+	}
+	releasing = true
+	go func() { w.Release([]model.WatchTarget{spine(other[0])}); close(released) }()
+	select {
+	case <-released:
+	case <-time.After(eventWait):
+		t.Error("Release waits")
+	}
+}
+
+// WRONG: the new directory's link staying silent because the answer about the old
+// one was dropped. The first Verify after the Arm has it looked at, also when it
+// comes before that answer.
+func TestALostLinkOfAReplacedDirectoryGetsItsOwnLook(t *testing.T) {
+	for _, during := range []bool{true, false} {
+		t.Run(fmt.Sprintf("Verify during the old look %v", during), func(t *testing.T) {
+			w, clk, dir, link, file, answer, looks := replacedDuringALook(t, func() {})
+			rewrite(t, file, "{}")
+			if during {
+				if rep := w.Verify(); rep.Held != 1 || len(rep.Failed) != 0 {
+					t.Fatalf("Verify: %+v; want the new directory held", rep)
+				}
+				answer()
+				requireReported(t, w, clk, dir)
+			} else {
+				answer()
+				within(t, "the end of the look", func() {
+					for len(w.fsw.looking) > 0 {
+						time.Sleep(time.Millisecond)
+					}
+				})
+				if err := noTimerWithin(clk, quietWait); err != nil {
+					t.Fatalf("the old answer: %v", err)
+				}
+				requireVerify(t, w, clk, dir)
+			}
+			if len(looks) != 1 {
+				t.Errorf("%d looks at the new link, want one", len(looks))
+			}
+			requireVerify(t, w, clk)
+			rewrite(t, file, "{}")
+			requireReported(t, w, clk, link)
+		})
+	}
+}
+
+// The directory at the path is the same one, but the target is not: its link was
+// looked at by the listing of its own Add. A new listing makes no other target, so
+// the answer still counts after one, also when it made the entry anew.
+func TestAnAnswerCountsForTheTargetThatWasAskedAbout(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		then  func(t *testing.T, o *owner, dir, link string)
+		found bool
+	}{
+		{
+			name: "the same directory was added again",
+			then: func(t *testing.T, o *owner, dir, _ string) {
+				if err := o.add(dir); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "the entry was made anew by a listing",
+			then: func(_ *testing.T, o *owner, dir, _ string) {
+				was := o.targets[dir].entries["link.json"]
+				o.rescan(o.targets[dir])
+				if o.targets[dir].entries["link.json"] == was {
+					t.Fatal("the listing kept the entry, so this case proves nothing")
+				}
+			},
+			found: true,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, link, file := linkOut(t)
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			o := testOwner(t)
+			if err := o.add(dir); err != nil {
+				t.Fatal(err)
+			}
+			rewrite(t, file, "{}")
+			answer := lookAgain(t, o)
+			renameTo(t, file, file+".away")
+			c.then(t, o, dir, link)
+			renameTo(t, file+".away", file)
+			o.command(answer)
+			if e := o.targets[dir].entries["link.json"]; e.lost == c.found || (e.fd != noFD) != c.found {
+				t.Errorf("the entry is %+v; want its file watched: %v", e, c.found)
+			}
+			if !c.found && len(o.b.lost) != 1 {
+				t.Error("nothing asks for another look at the link")
+			}
+			requireTrueMap(t, o)
+		})
+	}
 }
 
 // WRONG: an answer that is older than the last listing changing what that found.
@@ -2237,6 +2469,31 @@ func TestOnlyASymlinkThatLeadsNowhereIsLost(t *testing.T) {
 		}
 		if isLost(0o600, c.statErr, c.open) {
 			t.Errorf("%s: an ordinary file is lost", c.name)
+		}
+	}
+}
+
+// EINVAL is no fault of an entry that is a link, or was one when it was listed.
+func TestOnlyALinkCanChangeWhileItIsFollowed(t *testing.T) {
+	stat, open := error(&fs.PathError{Op: "stat", Err: syscall.EINVAL}), error(&fs.PathError{Op: "open", Err: syscall.EINVAL})
+	for _, c := range []struct {
+		name          string
+		listed        bool // as a link
+		mode          fs.FileMode
+		statErr, open error
+		want          bool
+	}{
+		{"a listed link that a stat followed is a file now", true, 0o600, stat, nil, true},
+		{"a listed link that an open followed is a file now", true, 0o600, nil, open, true},
+		{"a listed file that a stat followed is a link now", false, fs.ModeSymlink, stat, nil, true},
+		{"a listed file that an open followed is a link now", false, fs.ModeSymlink, nil, open, true},
+		{"the stat of a file", false, 0o600, stat, nil, false},
+		{"the open of a file", false, 0o600, nil, open, false},
+		{"a link that leads nowhere", true, fs.ModeSymlink, syscall.ENOENT, nil, false},
+		{"a link whose file cannot be registered", true, fs.ModeSymlink, nil, &fs.PathError{Op: "watch", Err: syscall.EINVAL}, false},
+	} {
+		if got := swapped(c.listed, c.mode, c.statErr, c.open); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }
