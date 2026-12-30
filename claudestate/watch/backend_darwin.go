@@ -112,6 +112,9 @@ type backend struct {
 	kq   chan int
 	done chan struct{}                               // closed last, when every descriptor is closed
 	stat func(string) (identity, fs.FileInfo, error) // identityOf; a test replaces it before the first command
+	// open is nil, and then openWatched calls syscall.Open. Only a test sets it,
+	// before the first command. Only openWatched may call it, on the owner.
+	open func(path string) (int, error)
 }
 
 func newBackend() (*backend, error) {
@@ -318,6 +321,8 @@ type owner struct {
 	kq      int
 	targets map[string]*target
 	open    map[int]*watched // every open descriptor, by number
+	// followed has the target of each link that the running look is about.
+	followed map[string]*target
 
 	// What the consumer has not taken yet. A name waits there once, however
 	// often it changes meanwhile.
@@ -484,8 +489,12 @@ func (o *owner) openWatched(t *target, path string, entry bool) (*watched, error
 	var fd int
 	for {
 		var err error
-		// O_NONBLOCK: the path may have become a pipe since it was looked at.
-		fd, err = syscall.Open(path, syscall.O_EVTONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+		if o.b.open != nil {
+			fd, err = o.b.open(path)
+		} else {
+			// O_NONBLOCK: the path may have become a pipe since it was looked at.
+			fd, err = syscall.Open(path, syscall.O_EVTONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+		}
 		if err == nil {
 			break
 		}
@@ -651,11 +660,13 @@ func (o *owner) relist(t *target) (changed, failed []string, err error) {
 // listing that follows closes the descriptor.
 func (o *owner) followLinks() {
 	var links []string
+	o.followed = map[string]*target{}
 	for _, path := range slices.Sorted(maps.Keys(o.targets)) {
 		t := o.targets[path]
 		for _, name := range slices.Sorted(maps.Keys(t.entries)) {
 			if e := t.entries[name]; e.lost {
 				links = append(links, e.path)
+				o.followed[e.path] = t
 			}
 		}
 	}
@@ -670,10 +681,14 @@ func (o *owner) followLinks() {
 // found brings the entries of links up to date that led nowhere and do not any
 // more. It reports a directory once if any of them changed.
 //
-// The answer can be old. A link counts only if its target is still the same
-// directory, and the entry is there and lost. And its name must still be a
-// symlink's: if anything else has it now, or nothing, the directory's own event
-// brings the listing that finds out.
+// The answer can be old. A link counts only if the target it was looked at for is
+// still there. Another one at that path followed its own links when it was added,
+// and those that are lost wait for the next Verify. That is so as well when the
+// same directory was released and added again. A listing can have made the entry
+// anew meanwhile, and the answer still counts for it. The path must still name the
+// target's directory, and the entry must be there and lost. And its name must still
+// be a symlink's: if anything else has it now, or nothing, the directory's own
+// event brings the listing that finds out.
 //
 // This runs on the owner. If the file system stops answering between the look and
 // this, everything waits for it, as for any entry of a listing.
@@ -686,7 +701,7 @@ func (o *owner) found(links []string) {
 	for _, path := range links {
 		dir, name := filepath.Dir(path), filepath.Base(path)
 		t := o.targets[dir]
-		if t == nil || t.entries[name] == nil || !t.entries[name].lost {
+		if t == nil || t != o.followed[path] || t.entries[name] == nil || !t.entries[name].lost {
 			continue
 		}
 		if id, _, err := identityOf(dir); err != nil || id != t.self.id {
@@ -705,6 +720,7 @@ func (o *owner) found(links []string) {
 			mark(o.b.stale)
 		}
 	}
+	o.followed = nil
 	<-o.b.looking
 }
 
@@ -823,7 +839,7 @@ func (o *owner) refresh(t *target, name, path string, link bool) (changed bool, 
 		// while it was followed. If a file has its name now, the file is watched
 		// from the next listing on: the directory was registered before it was
 		// listed, so its own event brings one.
-		swap := (link || li.Mode()&fs.ModeSymlink != 0) && (notFollowed(statErr) || notFollowed(err))
+		swap := swapped(link, li.Mode(), statErr, err)
 		if statErr != nil && !leadsNowhere(statErr) && !swap {
 			return false, statErr
 		}
@@ -858,6 +874,13 @@ func (o *owner) refresh(t *target, name, path string, link bool) (changed bool, 
 func isLost(mode fs.FileMode, statErr, openErr error) bool {
 	nowhere := statErr != nil || notFollowed(openErr) || leadsNowhere(openErr) && !errors.Is(openErr, fs.ErrPermission)
 	return nowhere && mode&fs.ModeSymlink != 0
+}
+
+// swapped reports whether a stat or an open failed because the entry changed while
+// it was followed. listed says that it was a symlink in the listing, and mode is
+// what it is now. The errors are those that isLost gets.
+func swapped(listed bool, mode fs.FileMode, statErr, openErr error) bool {
+	return (listed || mode&fs.ModeSymlink != 0) && (notFollowed(statErr) || notFollowed(openErr))
 }
 
 // hasName reports whether the object fd is open on can still be reached by some

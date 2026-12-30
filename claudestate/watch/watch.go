@@ -178,8 +178,12 @@ func (w *Watcher) Budget() Budget { return w.cfg.Budget }
 // it, and kept by every Verify since. A target whose identity changed and
 // whose re-arm failed is no longer held, and neither is anything once the
 // watcher has stopped. This, not an earlier Arm's report, is what a read
-// "under a watch" may rely on (review r2 #4). Caller's goroutine only, like
-// Arm and Verify.
+// "under a watch" may rely on. Caller's goroutine only, like Arm and Verify.
+//
+// On darwin a held directory can have an entry that is not watched. If that is a
+// failure, the next Verify tries it again and its Failed names the directory and
+// the first such entry. It is none, for example, for a pipe, a socket, a file that
+// may not be read, or a link that leads nowhere.
 func (w *Watcher) Holds(path string) bool {
 	if w.stopped() {
 		return false
@@ -363,8 +367,8 @@ func (w *Watcher) drop(path string) {
 //
 // On darwin a directory is armed although one of its entries cannot be looked at.
 // Failed does not say so, because a path in it is not held. The next Verify tries
-// again, and its Failed says what is still wrong. Without descriptors for every
-// entry the directory is not armed.
+// again, and its Failed says what is still wrong. When the process or the system
+// has run out of descriptors, the directory is not armed.
 func (w *Watcher) Arm(targets []model.WatchTarget) ArmReport {
 	if w.stopped() {
 		return w.unavailable()
