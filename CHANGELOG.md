@@ -9,6 +9,35 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
+## [0.20.11] - 2026-12-31
+
+### Fixed
+
+- **On macOS, a watched link whose target was out of reach for a while is
+  watched again.** This concerns `magmux agents` and a magmux started with
+  `MAGMUX_AGENTS=1`, where a session file is a symlink. When magmux listed the
+  link's folder while the target could not be reached, for example because a
+  folder on the way to it was renamed or lost its search permission, it
+  stopped watching the file. Once the target was back, its changes went
+  unseen until a name in the link's own folder changed. Two of these cases
+  were new in 0.20.10. magmux now keeps the file open while it still has a
+  name, and looks again at every link that leads nowhere at each update. That
+  look runs beside the watcher, so a disk that does not answer does not hold
+  up the other files. One limit remains: when a different file takes the
+  target's place, or a link had no target from the start, magmux watches it
+  from the next update on, not from that moment.
+- **On macOS, one file that cannot be looked at no longer costs its whole
+  folder.** magmux refused to watch a folder when the lookup of one entry in
+  it failed. On macOS 26 that can happen when a symlink is replaced at the
+  moment magmux follows it. The folder is now watched, and the entry is looked
+  at again at the next update and reported if it still fails.
+
+### Changed
+
+- `claudestate` is now v0.1.2. For code that uses the library: on macOS `Arm`
+  now counts a folder as watched when only some of its entries failed. Those
+  entries are named in `Failed` of the next `Verify`, not in that of `Arm`.
+
 ## [0.20.10] - 2026-12-31
 
 ### Fixed
