@@ -9,6 +9,29 @@ Releases before v0.11.0 predate this file; their notes were generated from
 commit subjects and remain on the
 [GitHub releases page](https://github.com/MadAppGang/magmux/releases).
 
+## [0.20.10] - 2026-12-31
+
+### Fixed
+
+- **On macOS, watching Claude Code's session files no longer leaks file
+  descriptors, and can no longer hang magmux.** This concerns `magmux agents`
+  and a magmux started with `MAGMUX_AGENTS=1`. fsnotify's macOS backend used
+  the same descriptors from two goroutines. Stopping the watcher left every
+  watched file open. Removing a watch while a file was being created could
+  block for ever, and the process then could not exit. On GitHub's macOS
+  runners that happened in 6 of 6 jobs, within 1,265 removals. magmux now has
+  its own macOS backend, in which one goroutine owns every descriptor: about
+  545,000 removals in the same test left nothing open and did not hang. Linux
+  is unchanged and stays on fsnotify.
+- **A folder that could not be read in full is no longer watched in part
+  without a word.** When a listing fails on macOS, for example because no
+  descriptors are left, magmux reports it as a problem and lists the folder
+  again at the next update.
+
+### Changed
+
+- `claudestate` is now v0.1.1.
+
 ## [0.20.9] - 2026-12-30
 
 ### Fixed
