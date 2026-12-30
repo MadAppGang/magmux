@@ -1,0 +1,23 @@
+[
+  {
+    "label": "idle",
+    "offset": 1249,
+    "cols": 40,
+    "rows": 15,
+    "text": "▎ Auto mode is now Claude Code's default\n▎ permission mode.\n▎ Auto mode lets Claude handle\n▎ permission prompts automatically.\n▎ Claude checks each tool call for risky\n▎ actions and prompt injection before\n▎ executing, runs the ones it assesses\n▎ as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permis\n▎ sion-modes\n                    ◐ medium · /effort\n plugin-group:very-long-agent-name-fo… ─\n❯ \n────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "overflow",
+    "offset": 2408,
+    "cols": 40,
+    "rows": 15,
+    "text": "▎ Auto mode lets Claude handle\n▎ permission prompts automatically.\n▎ Claude checks each tool call for risky\n▎ actions and prompt injection before\n▎ executing, runs the ones it assesses\n▎ as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permis\n▎ sion-modes\n                    ◐ medium · /effort\n─── ↑ 5 more  plugin-group:very-long-… ─\n  six\n  seven\n  eight\n────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  },
+  {
+    "label": "cursor-up",
+    "offset": 3116,
+    "cols": 40,
+    "rows": 15,
+    "text": "▎ Auto mode lets Claude handle\n▎ permission prompts automatically.\n▎ Claude checks each tool call for risky\n▎ actions and prompt injection before\n▎ executing, runs the ones it assesses\n▎ as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permis\n▎ sion-modes\n                    ◐ medium · /effort\n plugin-group:very-long-agent-name-fo… ─\n❯ one\n  two\n  three\n─── ↓ 5 more ───────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+  }
+]

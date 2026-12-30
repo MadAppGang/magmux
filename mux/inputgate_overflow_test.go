@@ -133,11 +133,13 @@ func TestOverflowCapturesThatFitAreUnchanged(t *testing.T) {
 // Code draws its box: a banner, the box at the bottom, a footer. capped is
 // the fullscreen renderer (the box shows at most capRows rows and scrolls
 // internally under a `↑ N more` rule); otherwise the inline renderer (the box
-// grows and its top scrolls into the pane's scrollback).
+// grows and its top scrolls into the pane's scrollback). name is the agent or
+// session name the top rule ends in, scrolled or not; "" draws a plain rule.
 type overflowDrawer struct {
 	rows, cols int
 	capped     bool
 	capRows    int
+	name       string
 }
 
 func (d overflowDrawer) boxRows(text string) []string {
@@ -163,12 +165,15 @@ func (d overflowDrawer) boxRows(text string) []string {
 func (d overflowDrawer) draw(text string) *Pane {
 	rule := strings.Repeat("─", d.cols)
 	box := d.boxRows(text)
-	top := rule
+	label, end := "", ""
+	if d.name != "" {
+		end = " " + d.name + " ─"
+	}
 	if d.capped && len(box) > d.capRows {
-		label := fmt.Sprintf("─── ↑ %d more ", len(box)-d.capRows)
-		top = label + strings.Repeat("─", d.cols-len([]rune(label)))
+		label = fmt.Sprintf("─── ↑ %d more ", len(box)-d.capRows)
 		box = box[len(box)-d.capRows:]
 	}
+	top := label + strings.Repeat("─", d.cols-len([]rune(label+end))) + end
 	tail := append(append([]string{top}, box...), rule, "  ⏵⏵ auto mode on (shift+tab to cycle)")
 	lines := append([]string(nil), claudeBanner...)
 	for len(lines)+len(tail) < d.rows {
@@ -190,6 +195,7 @@ func TestATypedSendWhoseBoxOverflowsTypesEveryWrite(t *testing.T) {
 	}{
 		{"fits", overflowDrawer{rows: 40, cols: 120, capped: true, capRows: 30}, verifiedExact}, // the control: never overflows
 		{"fullscreen", overflowDrawer{rows: 16, cols: 120, capped: true, capRows: 3}, scrolledTail},
+		{"fullscreen, agent", overflowDrawer{rows: 16, cols: 120, capped: true, capRows: 3, name: "Explore"}, scrolledTail},
 		{"inline", overflowDrawer{rows: 15, cols: 120}, verifiedExact},
 	} {
 		t.Run(c.name, func(t *testing.T) {

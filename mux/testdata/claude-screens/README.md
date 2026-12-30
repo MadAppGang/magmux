@@ -111,6 +111,37 @@ numbered lines `N. Step number N: …` (`overflowText` in `inputgate_overflow_te
 Scrubbed before commit, same length: the temp directory's user folder part and the random
 `mm-rec-` suffix.
 
+## `s13-overflow-agent` and `s14-overflow-agent-narrow`: Claude Code 2.1.358, a scrolled box whose top rule carries a name
+
+Recorded 2026-12-30. Claude ran inside a headless magmux 0.20.8 pane, on macOS, with
+`CLAUDE_CODE_NO_FLICKER=1` (the fullscreen renderer), in a throwaway `HOME` with only
+onboarding and trust set, not logged in. s13 ran as
+`script -q -t 0 <raw> claude --agent Explore` in a 120x15 pane, s14 as
+`script -q -t 0 <raw> claude --agents '{...}' --agent plugin-group:very-long-agent-name-for-review`
+in a 40x15 pane (both started with `LINES=16`, as s11 and s12). Same format as the `s*`
+files above. The text was typed without Enter: s13 the same text as s11, then 24 Up keys;
+s14 the eight lines `one` … `eight`, then 6 Up keys.
+
+With an agent, or a session name (`-n`), Claude writes that name into the box's TOP rule,
+scrolled or not, closed by one dash. In a narrow pane no dash is left between
+`↑ N more` and the name, and the name is truncated with `…`. The LOWER rule never carries
+the name.
+
+| mark | s13 (120 columns) | s14 (40 columns) |
+|---|---|---|
+| `idle` | the empty box, top rule `───…─── Explore ─` | the empty box, top rule ` plugin-group:very-long-agent-name-fo… ─` |
+| `typed-fits` | the head (3 rows), the same top rule | |
+| `overflow-early` | head + 8 lines: `─── ↑ 8 more ───…─── Explore ─`, 3 continuation rows, no `❯` | |
+| `overflow-end` | head + 30 lines: `─── ↑ 30 more ───…─── Explore ─` | |
+| `overflow` | | the eight lines: `─── ↑ 5 more  plugin-group:very-long-… ─` over `six`, `seven`, `eight` |
+| `cursor-up` | the cursor moved up: `↑ 7 more` with the name above, `─── ↓ 23 more ───` without it below | the cursor back in the first rows: `❯ one`, `two`, `three`, the unscrolled top rule, and `─── ↓ 5 more ───` below |
+
+In s14 `idle` and `cursor-up` the UNSCROLLED top rule has no leading dash at all (it starts
+with a space, then the name), so magmux finds no box there.
+
+Scrubbed before commit, same length: the temp directory's user folder part and the random
+`mm-rec-` suffix.
+
 Derived frames (offsets with no mark, named in `claude_screen_test.go`): Claude ends every
 frame with `ESC[?25h`, so a prefix ending there is a complete frame.
 `TestDerivedFramesAreFrameEnds` pins each offset.
