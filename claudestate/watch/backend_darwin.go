@@ -6,6 +6,14 @@ package watch
 //
 // One goroutine, the owner, does every open, every registration, every read of
 // the kqueue and every close. Callers send it commands and wait for the reply.
+// Only the request to look at lost links again is no command and has no reply:
+// what is found then comes as an event.
+//
+// A lost link is a symlink that led nowhere. A second goroutine looks at those,
+// because a stat waits as long as the file system does, and Verify asks for one
+// again and again. It only calls stat on paths, and its answer is a command to
+// the owner. There is at most one, and none while no link is lost. A listing of a
+// directory still follows each link in it on the owner.
 //
 // The rule is not about tidiness. A registration on a descriptor takes a
 // reference to the open file, and close(2) waits until no such reference is
@@ -19,6 +27,11 @@ package watch
 //   - A descriptor is registered once, right after it was opened. A path that
 //     is already watched is compared, never registered again.
 //   - A watch ends with a plain close. The kernel drops the registration.
+//
+// The source guard TestOneGoroutineOwnsTheDarwinDescriptors, in internal/audit,
+// holds that one goroutine does all this. The stress test behind the build tag
+// watchstress runs the real watcher against changing directories, and CI runs it
+// on macOS.
 //
 // kqueue reports a change to the object behind a descriptor. For a directory
 // that is a name added, removed or renamed, not a write to a file in it. So
@@ -59,11 +72,14 @@ var (
 // spelled the way the target was given to Add.
 type rawEvent struct{ Name string }
 
-// command is one Add, one Remove or one retry. Both channels have room for one
-// value, so the owner never waits for a caller.
+// command is one Add, one Remove, one retry or the answer to a look at the lost
+// links. Both channels have room for one value, so the owner never waits for a
+// caller. Nobody reads the reply to an answer.
 type command struct {
 	path   string
 	remove bool
+	looked bool              // has no path, but links
+	links  []string          // the lost links that lead somewhere now
 	retry  chan []failedPath // set for a retry, which has no path
 	reply  chan error
 }
@@ -78,11 +94,23 @@ type backend struct {
 	// stale holds a value while a target may have to be listed again. The owner
 	// puts it there before it reports anything about that target.
 	stale chan struct{}
+	// lost holds a value while a link may have to be followed again, in the same
+	// way. retryScans takes it and asks for a look, and the owner puts it back at
+	// the start of that look if a link is still lost.
+	lost chan struct{}
+	// asked holds a value from a request for a look at the lost links until that
+	// look starts. Only retryScans puts it there, so a link that leads nowhere for
+	// good costs one look for each Verify.
+	asked chan struct{}
+	// looking holds a value from the start of a look at the lost links until the
+	// owner has dealt with its answer. No other look starts meanwhile.
+	looking chan struct{}
 	// kq holds the kqueue's number while it is open. A caller takes it to wake
 	// the owner and puts it back; the owner takes it for good before closing
 	// the kqueue. So nobody can wake a number that has been closed and reused.
 	kq   chan int
-	done chan struct{} // closed last, when every descriptor is closed
+	done chan struct{}                               // closed last, when every descriptor is closed
+	stat func(string) (identity, fs.FileInfo, error) // identityOf; a test replaces it before the first command
 }
 
 func newBackend() (*backend, error) {
@@ -116,13 +144,17 @@ func kevent(kq int, changes, events []syscall.Kevent_t) (int, error) {
 // serve starts the owner of kq.
 func serve(kq int) *backend {
 	b := &backend{
-		Events: make(chan rawEvent),
-		Errors: make(chan error),
-		cmds:   make(chan command, 1),
-		quit:   make(chan struct{}, 1),
-		stale:  make(chan struct{}, 1),
-		kq:     make(chan int, 1),
-		done:   make(chan struct{}),
+		Events:  make(chan rawEvent),
+		Errors:  make(chan error),
+		cmds:    make(chan command, 1),
+		quit:    make(chan struct{}, 1),
+		stale:   make(chan struct{}, 1),
+		lost:    make(chan struct{}, 1),
+		asked:   make(chan struct{}, 1),
+		looking: make(chan struct{}, 1),
+		kq:      make(chan int, 1),
+		done:    make(chan struct{}),
+		stat:    identityOf,
 	}
 	b.kq <- kq
 	go newOwner(b, kq).run()
@@ -154,19 +186,64 @@ func (b *backend) Close() error {
 }
 
 // retryScans lists again every directory whose last listing did not finish. It
-// returns the ones that failed again. With none to list it touches no file and
-// does not wait for the owner, which may itself be waiting for a file system.
-func retryScans(b *backend) []failedPath {
+// waits for that, and returns the ones that failed again.
+//
+// It also asks for another look at every link that led nowhere, and does not wait
+// for that. Such a link can lead nowhere for ever, and a look at it lasts as long
+// as its file system takes to answer. The look starts after this call, also when
+// another one is running or the owner is busy. What is found comes as an event for
+// the directory. So does a link that leads somewhere and cannot be watched: the
+// directory has to be listed again then, and the next call does that.
+//
+// So with no listing to make up for it never waits for the owner, and with no such
+// link either it asks nothing of it.
+func retryScans(b *backend) (failed []failedPath) {
 	select {
 	case <-b.stale:
+		c := command{retry: make(chan []failedPath, 1), reply: make(chan error, 1)}
+		if b.do(c) != nil {
+			return nil // the backend has ended, and nothing is watched
+		}
+		failed = <-c.retry
 	default:
-		return nil
 	}
-	c := command{retry: make(chan []failedPath, 1), reply: make(chan error, 1)}
-	if b.do(c) != nil {
-		return nil // the backend has ended, and nothing is watched
+	select {
+	case <-b.lost:
+		mark(b.asked) // before the wake, so the owner finds it
+		b.wake()
+	default:
 	}
-	return <-c.retry
+	return failed
+}
+
+// look starts a goroutine that follows links and sends the owner those that lead
+// somewhere now, or fail in another way. It sends an answer without any as well.
+// It uses the paths and nothing of the owner's. Close does not wait for it: a stat
+// that never returns keeps this goroutine and nothing else, and when it returns
+// after the end the goroutine ends too.
+func (b *backend) look(links []string) {
+	stat := b.stat
+	go func() {
+		c := command{looked: true, reply: make(chan error, 1)}
+		for _, path := range links {
+			if _, _, err := stat(path); err == nil || !leadsNowhere(err) {
+				c.links = append(c.links, path)
+			}
+		}
+		select {
+		case b.cmds <- c:
+			b.wake()
+		case <-b.done:
+		}
+	}()
+}
+
+// mark puts a value into a channel that has room for one, unless it is there.
+func mark(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
 }
 
 func (b *backend) do(c command) error {
@@ -204,6 +281,13 @@ type watched struct {
 	fd   int      // noFD when nothing is open
 	id   identity // of what fd is open on
 	of   *target
+	// lost: this is a symlink, and at the last look it led nowhere. fd may still
+	// be open on the file it led to before. A link to something that is there and
+	// cannot be opened is not lost.
+	lost bool
+	// link: the entry was a symlink when it was last found to lead to what fd is
+	// open on.
+	link bool
 }
 
 // target is one path given to Add. Its descriptors are its own: two targets
@@ -214,7 +298,8 @@ type target struct {
 	// stale: the directory changed and the listing that followed did not
 	// finish. entries can lack a file, and nothing would report its rewrites.
 	stale bool
-	// unsaid: a retry found changes and nothing has been reported for them yet.
+	// unsaid: an entry changed and failed in the same look. The directory is
+	// reported when nothing in it fails any more.
 	unsaid bool
 }
 
@@ -223,7 +308,6 @@ type target struct {
 type owner struct {
 	b       *backend
 	kq      int
-	stat    func(string) (identity, fs.FileInfo, error) // identityOf; a test replaces it
 	targets map[string]*target
 	open    map[int]*watched // every open descriptor, by number
 
@@ -235,7 +319,7 @@ type owner struct {
 }
 
 func newOwner(b *backend, kq int) *owner {
-	return &owner{b: b, kq: kq, stat: identityOf, targets: map[string]*target{}, open: map[int]*watched{}, queued: map[string]bool{}}
+	return &owner{b: b, kq: kq, targets: map[string]*target{}, open: map[int]*watched{}, queued: map[string]bool{}}
 }
 
 func (o *owner) run() {
@@ -246,9 +330,18 @@ func (o *owner) run() {
 		if !o.deliver() || failed {
 			return
 		}
+		// A request that comes during a look stays until that has ended. The look
+		// can have passed a link that leads somewhere now.
+		var asked chan struct{}
+		if len(o.b.looking) == 0 {
+			asked = o.b.asked
+		}
 		select {
 		case c := <-o.b.cmds:
 			c.reply <- o.command(c)
+			continue
+		case <-asked:
+			o.followLinks()
 			continue
 		case <-o.b.quit:
 			return
@@ -308,6 +401,8 @@ func (o *owner) command(c command) error {
 	switch {
 	case c.retry != nil:
 		c.retry <- o.retry()
+	case c.looked:
+		o.found(c.links)
 	case c.remove:
 		o.release(c.path)
 	default:
@@ -336,7 +431,7 @@ func (o *owner) add(path string) error {
 	// The directory is registered before it is listed, so a file created
 	// meanwhile is in the listing or in a later event.
 	t.entries = map[string]*watched{}
-	if _, err := o.scan(t); err != nil {
+	if _, _, err := o.scan(t); err != nil {
 		o.release(path)
 		return err
 	}
@@ -458,8 +553,8 @@ func (o *owner) report(path string) {
 
 // rescan reports what changed in a directory target.
 func (o *owner) rescan(t *target) {
-	changed, err := o.relist(t)
-	for _, path := range changed {
+	changed, failed, err := o.relist(t)
+	for _, path := range append(changed, failed...) {
 		o.report(path)
 	}
 	switch {
@@ -472,8 +567,9 @@ func (o *owner) rescan(t *target) {
 	}
 }
 
-// say reports a directory in which a retry found changes. A file can have been
-// rewritten while it had no descriptor, after the consumer had read it.
+// say reports a directory in which an entry had changed and failed, once nothing
+// fails any more. A file can have been rewritten while it had no descriptor,
+// after the consumer had read it.
 func (o *owner) say(t *target) {
 	if t.unsaid {
 		t.unsaid = false
@@ -481,8 +577,11 @@ func (o *owner) say(t *target) {
 	}
 }
 
-// retry lists every stale target again and returns the ones that failed again.
-// One that succeeds reports its directory if anything had been missed.
+// retry lists every stale target again and returns the ones that failed again. It
+// reports a directory once for what changed in it, also when another entry failed:
+// that can last, and the changed ones are watched already. An entry that changed
+// and failed is reported when the whole listing succeeds. A retry that finds
+// nothing new reports nothing.
 //
 // Such a failure goes to the caller only, never to the consumer. The consumer
 // answers a report with a retry, so a failure reported there would repeat for
@@ -494,8 +593,11 @@ func (o *owner) retry() []failedPath {
 		if !t.stale {
 			continue
 		}
-		changed, err := o.relist(t)
-		t.unsaid = t.unsaid || len(changed) > 0
+		changed, partly, err := o.relist(t)
+		t.unsaid = t.unsaid || len(partly) > 0
+		if len(changed) > 0 {
+			o.report(path)
+		}
 		if err != nil {
 			failed = append(failed, failedPath{path: path, err: err})
 			continue
@@ -507,36 +609,103 @@ func (o *owner) retry() []failedPath {
 
 // relist scans a directory target if its path still names it, and keeps its
 // stale mark true to the result.
-func (o *owner) relist(t *target) (changed []string, err error) {
+func (o *owner) relist(t *target) (changed, failed []string, err error) {
 	if id, _, statErr := identityOf(t.self.path); statErr != nil || id != t.self.id {
 		// The path names nothing now, or another directory. That one's files
 		// are not this target's.
 		err = errMoved
 	} else {
-		changed, err = o.scan(t)
+		changed, failed, err = o.scan(t)
 	}
 	if t.stale = err != nil; t.stale {
-		select {
-		case o.b.stale <- struct{}{}:
-		default: // it is there already
+		mark(o.b.stale)
+	}
+	return changed, failed, err
+}
+
+// followLinks starts a look at the lost links of every target. None may be
+// running.
+//
+// Nothing else looks at such a link while its directory does not change. If it
+// has no descriptor, or another file now has its file's path, the kernel reports
+// nothing either. So the file it leads to is watched from the next look on, and
+// not from the moment it is there.
+//
+// The owner itself calls nothing here that can wait for a file system. A kept file
+// that loses its last name is not looked for: the kernel reports that, and the
+// listing that follows closes the descriptor.
+func (o *owner) followLinks() {
+	var links []string
+	for _, path := range slices.Sorted(maps.Keys(o.targets)) {
+		t := o.targets[path]
+		for _, name := range slices.Sorted(maps.Keys(t.entries)) {
+			if e := t.entries[name]; e.lost {
+				links = append(links, e.path)
+			}
 		}
 	}
-	return changed, err
+	if len(links) == 0 {
+		return
+	}
+	mark(o.b.lost)
+	mark(o.b.looking)
+	o.b.look(links)
+}
+
+// found brings the entries of links up to date that led nowhere and do not any
+// more. It reports a directory once if any of them changed.
+//
+// The answer can be old. A link counts only if its target is still the same
+// directory, and the entry is there and lost. And its name must still be a
+// symlink's: if anything else has it now, or nothing, the directory's own event
+// brings the listing that finds out.
+//
+// This runs on the owner. If the file system stops answering between the look and
+// this, everything waits for it, as for any entry of a listing.
+//
+// A link that fails makes the target stale. That is reported once, because only
+// the next Verify can say that the directory is not fully watched, and the report
+// leads to one. It does not hold up the others: they are watched already, and it
+// can fail for a long time.
+func (o *owner) found(links []string) {
+	for _, path := range links {
+		dir, name := filepath.Dir(path), filepath.Base(path)
+		t := o.targets[dir]
+		if t == nil || t.entries[name] == nil || !t.entries[name].lost {
+			continue
+		}
+		if id, _, err := identityOf(dir); err != nil || id != t.self.id {
+			continue // its links cannot be reached by this path now
+		}
+		if li, err := os.Lstat(path); err != nil || li.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		changed, err := o.refresh(t, name, path, true)
+		if changed || err != nil && !t.stale {
+			o.report(dir)
+		}
+		if err != nil {
+			t.unsaid = t.unsaid || changed
+			t.stale = true
+			mark(o.b.stale)
+		}
+	}
+	<-o.b.looking
 }
 
 // scan lists a directory target and brings its entries up to date. It returns
-// the paths that changed and the first error; an error on one entry does not
-// stop the others.
-func (o *owner) scan(t *target) (changed []string, first error) {
+// the paths that changed, those that changed and also failed, and the first error.
+// An error on one entry does not stop the others.
+func (o *owner) scan(t *target) (changed, failed []string, first error) {
 	list, err := os.ReadDir(t.self.path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var names []string
-	listed := map[string]bool{}
+	listed := map[string]fs.FileMode{}
 	for _, e := range list {
 		names = append(names, e.Name())
-		listed[e.Name()] = true
+		listed[e.Name()] = e.Type()
 	}
 	for name := range t.entries {
 		names = append(names, name)
@@ -544,7 +713,8 @@ func (o *owner) scan(t *target) (changed []string, first error) {
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		path := filepath.Join(t.self.path, name)
-		if !listed[name] {
+		typ, there := listed[name]
+		if !there {
 			// The listing decides, not a stat: on a volume that ignores case an
 			// old spelling still finds the file. A file created since then
 			// changes the directory again, and that is another event.
@@ -553,38 +723,57 @@ func (o *owner) scan(t *target) (changed []string, first error) {
 			changed = append(changed, path)
 			continue
 		}
-		was, err := o.refresh(t, name, path)
-		if was {
+		was, err := o.refresh(t, name, path, typ&fs.ModeSymlink != 0)
+		switch {
+		case was && err != nil:
+			failed = append(failed, path)
+		case was:
 			changed = append(changed, path)
 		}
 		if first == nil {
 			first = err
 		}
 	}
-	return changed, first
+	return changed, failed, first
 }
 
 // refresh makes one entry match what its path names now, and reports whether
 // that changed anything. An error that leaves open what the path names changes
-// nothing: the old descriptor may still be the right one.
+// nothing: the old descriptor may still be the right one. link says that the entry
+// was a symlink when it was listed. If that has changed since, the directory has
+// changed too, and is listed again.
 //
 // An entry that cannot be opened is kept without a descriptor. It is then
 // reported once, not at every rescan, and each rescan tries it again.
-func (o *owner) refresh(t *target, name, path string) (changed bool, err error) {
+//
+// A symlink that leads nowhere keeps the descriptor on the file it led to, as
+// long as that file has a name. The path may lead there again without any event,
+// and then only this descriptor reports the file's rewrites. Until then what is
+// written to the file is reported under the link's name. That is so as well when
+// the link itself was pointed to another path and nothing is there. followLinks
+// has the link looked at again. An ordinary file whose name such a link takes is
+// not kept: the link never led to it.
+func (o *owner) refresh(t *target, name, path string, link bool) (changed bool, err error) {
 	old := t.entries[name]
 	hadFD := old != nil && old.fd != noFD
 
 	var fresh *watched
-	id, fi, statErr := o.stat(path)
+	id, fi, statErr := o.b.stat(path)
 	switch {
 	case statErr != nil: // decided below
 	case hadFD && old.id == id:
-		return false, nil
+		changed, old.lost, old.link = old.lost, false, link
+		return changed, nil
 	case watchable(fi.Mode()):
 		fresh, err = o.openWatched(t, path, true)
+		if errors.Is(err, fs.ErrPermission) {
+			// Either the file may not be read, or a directory on the way to it may
+			// not be searched any more. Only the second stops a stat.
+			_, _, statErr = o.b.stat(path)
+		}
 	}
 	if fresh == nil {
-		_, lerr := os.Lstat(path)
+		li, lerr := os.Lstat(path)
 		switch {
 		case errors.Is(lerr, fs.ErrNotExist):
 			if old == nil {
@@ -598,19 +787,51 @@ func (o *owner) refresh(t *target, name, path string) (changed bool, err error) 
 		case statErr != nil && !leadsNowhere(statErr):
 			return false, statErr
 		}
-		fresh = &watched{path: path, fd: noFD, of: t}
+		lost := isLost(li.Mode(), statErr, err)
+		if lost {
+			err = nil // it is no fault of the directory
+			mark(o.b.lost)
+		}
+		if lost && hadFD && old.link && hasName(old.fd) {
+			changed, old.lost = !old.lost, true
+			return changed, nil
+		}
+		fresh = &watched{path: path, fd: noFD, of: t, lost: lost}
 	}
 	if old != nil {
 		o.close(old)
 	}
+	fresh.link = link
 	t.entries[name] = fresh
 	if unopenable(err) {
 		err = nil
 	}
-	return old == nil || hadFD || fresh.fd != noFD, err
+	return old == nil || hadFD || fresh.fd != noFD || old.lost != fresh.lost, err
 }
 
-// leadsNowhere reports a stat error that is about a symlink: following it cannot
+// isLost reports whether an entry of this mode is a symlink that leads nowhere.
+// The errors are those of the last stat, and of the open that followed a stat
+// that succeeded: the file can have gone in between. A permission error of the
+// open does not show that, because the file itself may be unreadable.
+func isLost(mode fs.FileMode, statErr, openErr error) bool {
+	nowhere := statErr != nil || leadsNowhere(openErr) && !errors.Is(openErr, fs.ErrPermission)
+	return nowhere && mode&fs.ModeSymlink != 0
+}
+
+// hasName reports whether the object fd is open on can still be reached by some
+// path. fstat fails for a directory that was removed. An open file that was
+// deleted has no links left, and it keeps its space on the disk until it is
+// closed.
+func hasName(fd int) bool {
+	for {
+		var st syscall.Stat_t
+		if err := syscall.Fstat(fd, &st); err != syscall.EINTR {
+			return err == nil && st.Nlink > 0
+		}
+	}
+}
+
+// leadsNowhere reports an error that is about a symlink: following it cannot
 // succeed until something else changes. The link itself is there.
 func leadsNowhere(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) ||
@@ -622,7 +843,7 @@ func leadsNowhere(err error) bool {
 // no descriptors left, is a fault the caller must hear about.
 func unopenable(err error) bool {
 	return errors.Is(err, fs.ErrPermission) || // no permission to read it
-		errors.Is(err, fs.ErrNotExist) || // a symlink whose file has just gone
+		errors.Is(err, fs.ErrNotExist) || // it had gone, and its name is in use again
 		errors.Is(err, errNotWatchable) || // it became a pipe or a device
 		errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENXIO) // it became a socket
 }
