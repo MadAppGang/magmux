@@ -296,7 +296,7 @@ tasks:
   # a session in a known state at a known time.
   #
   # The SESSION is staged — one registry record demo/agents.sh writes, holding
-  # the pid of its own pane process. Everything else is real: the fsnotify
+  # the pid of its own pane process. Everything else is real: the file
   # watch, the per-session actor, the notify stage, the audit writer, the
   # socket pane table, the ancestry walk and the actuation gate.
   #

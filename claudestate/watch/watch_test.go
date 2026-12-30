@@ -6,7 +6,7 @@ package watch
 //
 // The coalescing window runs on a FakeClock: a test decides when the window
 // closes instead of sleeping through it. The bounded real waits below are
-// FAILURE deadlines (fsnotify is real), and the one that is not, quietWait,
+// FAILURE deadlines (the backend is real), and the one that is not, quietWait,
 // is how long an ABSENCE is given to disprove itself.
 
 import (
@@ -31,7 +31,7 @@ const (
 	armWait   = 2 * time.Second
 	eventWait = 2 * time.Second
 	quietWait = 200 * time.Millisecond
-	settle    = 100 * time.Millisecond // lets every fsnotify event of a write reach the loop
+	settle    = 100 * time.Millisecond // lets every event of a write reach the loop
 )
 
 var base = time.Unix(1789545200, 0)
@@ -80,7 +80,7 @@ func mkdir(t *testing.T, path string) string {
 }
 
 // tempDir is t.TempDir() with symlinks resolved, as a Tree's Dir always is
-// (darwin's /var is a symlink to /private/var, and fsnotify names events by
+// (darwin's /var is a symlink to /private/var, and the backend names events by
 // the path it was given).
 func tempDir(t *testing.T) string {
 	t.Helper()
@@ -842,7 +842,7 @@ func TestStopLeavesNoGoroutineBehind(t *testing.T) {
 		rewrite(t, filepath.Join(dir, "1.json"), `{"n":1}`)
 		w.Stop()
 	}
-	cycle() // warm-up: the first fsnotify watcher starts process-wide machinery
+	cycle() // warm-up: the first watcher starts process-wide machinery
 	before := runtime.NumGoroutine()
 	for i := 0; i < 20; i++ {
 		cycle()
@@ -857,11 +857,11 @@ func TestStopLeavesNoGoroutineBehind(t *testing.T) {
 	t.Fatalf("%d goroutines before 20 start/stop cycles, %d after", before, after)
 }
 
-// G12. Close alone leaks every descriptor fsnotify opened; draining Events
-// until it closes releases them. Descriptors are counted by opening a file and
-// reading the number the kernel gave it: Unix assigns the lowest free one, so
-// a fresh open after the cycles lands on the same number iff nothing was left
-// open in between.
+// G12, a smoke check. It opens a file and reads the number the kernel gave it.
+// Unix assigns the lowest free one, so a higher number after the cycles means
+// something below it was left open. The same number proves less: a file left
+// open above it is not seen. On darwin TestStopClosesEveryWatchedDescriptor and
+// TestReleaseClosesEveryWatchedDescriptor count the open files themselves.
 func TestRepeatedStartStopLeaksNoDescriptor(t *testing.T) {
 	dir := tempDir(t)
 	for _, n := range []string{"1.json", "2.json", "3.json"} {
@@ -907,15 +907,20 @@ func TestTheDrainOnCloseIsBoundedByTheClock(t *testing.T) {
 	clk := ports.NewFakeClock(base)
 	events := make(chan fsnotify.Event)
 	errs := make(chan error)
-	closed := false
+	closed := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		closeAndDrain(func() error { closed = true; return nil }, events, errs, clk)
+		closeAndDrain(func() error { close(closed); return nil }, events, errs, clk)
 	}()
 	ft := nextTimer(t, clk)
 	if ft.Delay() != closeDrainWait {
 		t.Errorf("the drain is bounded by %v, want %v", ft.Delay(), closeDrainWait)
+	}
+	select {
+	case <-closed:
+	case <-time.After(eventWait):
+		t.Fatal("Close was not called")
 	}
 	select {
 	case <-done:
@@ -928,9 +933,6 @@ func TestTheDrainOnCloseIsBoundedByTheClock(t *testing.T) {
 	case <-time.After(eventWait):
 		t.Fatal("the drain did not return when its bound fired")
 	}
-	if !closed {
-		t.Error("Close was not called")
-	}
 	if clk.Outstanding() != 0 {
 		t.Errorf("Outstanding = %d", clk.Outstanding())
 	}
@@ -942,6 +944,40 @@ func TestTheDrainOnCloseIsBoundedByTheClock(t *testing.T) {
 	closeAndDrain(func() error { return nil }, ev2, make(chan error), clk2)
 	if clk2.Outstanding() != 0 {
 		t.Errorf("a closed channel left a live timer: %d", clk2.Outstanding())
+	}
+}
+
+// The bound covers the close itself. A backend that is waiting for the file
+// system cannot answer a Close, and Stop must still return. Until the bound,
+// Stop waits for both: a closed channel alone does not say that Close is done.
+func TestAStuckCloseIsBoundedByTheClock(t *testing.T) {
+	for _, channelClosed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("channelClosed=%v", channelClosed), func(t *testing.T) {
+			clk := ports.NewFakeClock(base)
+			events := make(chan fsnotify.Event)
+			if channelClosed {
+				close(events)
+			}
+			stuck := make(chan struct{})
+			t.Cleanup(func() { close(stuck) })
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				closeAndDrain(func() error { <-stuck; return nil }, events, make(chan error), clk)
+			}()
+			ft := nextTimer(t, clk)
+			select {
+			case <-done:
+				t.Fatal("the drain returned before Close did or its bound fired")
+			case <-time.After(quietWait):
+			}
+			ft.Fire(base.Add(closeDrainWait))
+			select {
+			case <-done:
+			case <-time.After(eventWait):
+				t.Fatal("the drain did not return when its bound fired")
+			}
+		})
 	}
 }
 

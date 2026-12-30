@@ -22,7 +22,7 @@
 # WHAT IS REAL AND WHAT IS STAGED, in the same terms as demo/README.md:
 # the SESSION is staged — one record this script writes and rewrites, holding
 # the pid of its own pane process. Everything else is the real thing. The
-# registry source, the fsnotify watch, the per-session actor, the notify stage,
+# registry source, the file watch, the per-session actor, the notify stage,
 # the audit writer, the socket pane table, the ancestry walk and the actuation
 # gate are all the shipped code paths, reached exactly as a live session
 # reaches them.

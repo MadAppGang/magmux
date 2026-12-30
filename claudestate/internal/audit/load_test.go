@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -202,6 +204,36 @@ func inDefaultBuild(f file) bool {
 			}
 			return strings.HasPrefix(tag, "go1.")
 		})
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// buildsOn reports whether a build for goos compiles f on any supported
+// architecture, with cgo or without it. Both rules of the go command apply: the _GOOS and _GOARCH
+// suffixes of the file's name, and its //go:build line.
+func buildsOn(t *testing.T, f file, goos string) bool {
+	t.Helper()
+	header := "package p\n"
+	if f.Build != nil {
+		header = "//go:build " + f.Build.String() + "\n\n" + header
+	}
+	for _, v := range []struct {
+		arch string
+		cgo  bool
+	}{{"amd64", true}, {"amd64", false}, {"arm64", true}, {"arm64", false}} {
+		ctx := build.Default
+		ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = goos, v.arch, v.cgo, nil
+		// MatchFile reads the build line from here, so a snippet works too.
+		ctx.OpenFile = func(string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(header)), nil
+		}
+		ok, err := ctx.MatchFile(path.Dir(f.Rel), path.Base(f.Rel))
+		if err != nil {
+			t.Fatalf("%s: %v", f.Rel, err)
+		}
 		if ok {
 			return true
 		}

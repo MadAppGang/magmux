@@ -989,7 +989,8 @@ func (c *coordinator) deliverEffects(cs *cycleState, trigger cycleTrigger) {
 }
 
 // mergeArm folds one watcher report into the cycle's merged report and its
-// problems.
+// problems. Verify runs twice in a cycle and can find the same fault twice, so
+// a problem that is there already is not added again.
 func (c *coordinator) mergeArm(cs *cycleState, rep watch.ArmReport) {
 	cs.arm.Armed += rep.Armed
 	cs.arm.Held = rep.Held
@@ -997,9 +998,16 @@ func (c *coordinator) mergeArm(cs *cycleState, rep watch.ArmReport) {
 	cs.arm.Cost = rep.Cost
 	cs.arm.Over = append(cs.arm.Over, rep.Over...)
 	cs.arm.Shed = append(cs.arm.Shed, rep.Shed...)
-	cs.arm.Failed = append(cs.arm.Failed, rep.Failed...)
 	cs.arm.Degraded = append(cs.arm.Degraded, rep.Degraded...)
-	cs.problems = append(cs.problems, rep.Failed...)
+	for _, p := range rep.Failed {
+		if slices.ContainsFunc(cs.arm.Failed, func(q model.Problem) bool {
+			return p.Scope == q.Scope && p.Kind == q.Kind && p.Path == q.Path && p.Detail == q.Detail
+		}) {
+			continue
+		}
+		cs.arm.Failed = append(cs.arm.Failed, p)
+		cs.problems = append(cs.problems, p)
+	}
 }
 
 func (c *coordinator) wakeFunc() func() {

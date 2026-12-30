@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/MadAppGang/magmux/claudestate/model"
 	"github.com/MadAppGang/magmux/claudestate/ports"
 )
@@ -20,7 +18,7 @@ import (
 //
 // Measured, not chosen: a session was observed rewriting its record twice,
 // thirteen seconds apart, and those are two genuine changes the window must
-// NOT merge, while one rewrite that fsnotify reports as several events must
+// NOT merge, while one rewrite that the kernel reports as several events must
 // produce one wake-up. 50 ms is far below the former and above the latter.
 // (tt's 250 ms rests on arithmetic that is wrong; ADR-D8.)
 const DefaultWindow = 50 * time.Millisecond
@@ -28,9 +26,10 @@ const DefaultWindow = 50 * time.Millisecond
 // DefaultBuffer is the Events buffer.
 const DefaultBuffer = 64
 
-// closeDrainWait bounds the teardown drain, on the Clock. The drain normally
-// finishes in microseconds; the bound exists so a future fsnotify that never
-// closes its channel costs a pause, not a hung Stop.
+// closeDrainWait bounds the teardown, on the Clock: the backend's Close and the
+// drain together. They normally finish in microseconds. The bound exists so
+// that a backend waiting for a file system that does not answer, or a future
+// fsnotify that never closes its channel, costs a pause and not a hung Stop.
 const closeDrainWait = 2 * time.Second
 
 // Config is how a watcher is built. It is copied by value into the watcher.
@@ -84,8 +83,9 @@ func (d Degradation) String() string {
 // is never shed one by one and never appears in Shed.
 type ArmReport struct {
 	Armed, Held, Released int
-	// Cost is the claim now, each held object once: darwin descriptors (a
-	// directory is 1 + its entries, a file 1), linux watches.
+	// Cost is the claim now, each held target once: darwin descriptors (a
+	// directory is 1 + its entries, a file 1), linux watches. A file that two
+	// targets reach counts for both, and darwin opens it for both.
 	Cost int
 	// Over: refused by the budget or a ceiling at Arm, in shedding order.
 	// Granted as Pull for this cycle; offered to Arm again next cycle.
@@ -103,11 +103,12 @@ func (r *ArmReport) degrade(d Degradation) {
 	}
 }
 
-// Watcher is one fsnotify watcher and the held set behind it.
+// Watcher is one backend and the held set behind it. The backend is this
+// package's own on darwin and fsnotify elsewhere.
 type Watcher struct {
 	cfg    Config
 	claim  int
-	fsw    *fsnotify.Watcher
+	fsw    *backend
 	events chan Event
 	stop   chan struct{}
 	done   chan struct{}
@@ -128,7 +129,7 @@ type held struct {
 	cost int
 }
 
-// Start creates the fsnotify watcher and its event loop. It arms nothing:
+// Start creates the backend and its event loop. It arms nothing:
 // the coordinator's first Arm does. The caller must Stop the result.
 func Start(cfg Config) (*Watcher, error) {
 	if cfg.Clock == nil {
@@ -147,7 +148,7 @@ func Start(cfg Config) (*Watcher, error) {
 		}
 		cfg.Budget = b
 	}
-	fsw, err := fsnotify.NewWatcher()
+	fsw, err := newBackend()
 	if err != nil {
 		if errors.Is(err, syscall.EMFILE) {
 			return nil, fmt.Errorf("watch: %s: %w", limitEMFILE, err)
@@ -190,8 +191,9 @@ func (w *Watcher) Holds(path string) bool {
 // Events yields coalesced reports. It is closed when the watcher stops.
 func (w *Watcher) Events() <-chan Event { return w.events }
 
-// Stop shuts the watcher down and waits for its loop. Idempotent, and safe
-// from any goroutine. Stopping is a signal rather than a close, because a
+// Stop shuts the watcher down and waits for its loop. Every descriptor is then
+// closed, unless closeDrainWait ended the wait (see closeAndDrain). Idempotent,
+// and safe from any goroutine. Stopping is a signal rather than a close, because a
 // second close panics and guarding it needs a sync.Once (G5).
 func (w *Watcher) Stop() {
 	select {
@@ -202,7 +204,7 @@ func (w *Watcher) Stop() {
 }
 
 // Stopped reports, without blocking, whether the loop has ended — by Stop, or
-// because fsnotify closed a channel under it. A stopped watcher holds
+// because the backend ended under it. A stopped watcher holds
 // nothing and never starts again, so its owner must stop reading "under a
 // watch" and pull instead (review r3 #1). Safe from any goroutine: it is a
 // receive on a closed-or-open channel.
@@ -281,6 +283,12 @@ func (w *Watcher) refusal(t model.WatchTarget) string {
 	return ""
 }
 
+// failedPath is a held target whose files could not all be watched, and why.
+type failedPath struct {
+	path string
+	err  error
+}
+
 func watchProblem(kind model.ProblemKind, path, detail string) model.Problem {
 	return model.Problem{Scope: model.ScopeWatch, Kind: kind, Path: path, Detail: detail}
 }
@@ -339,11 +347,11 @@ func (w *Watcher) arm(t model.WatchTarget, cost int) *model.Problem {
 	return nil
 }
 
-// drop releases one held target. Its error is deliberately ignored: the
-// expected one is ErrNonExistentWatch, because fsnotify removes its own watch
-// when the watched path is removed or renamed, and any other leaves the
-// descriptor with fsnotify, which closes it at Stop. Either way the target is
-// no longer held, which is the only fact the protocol needs.
+// drop releases one held target. Its error is deliberately ignored. On linux
+// the expected one is ErrNonExistentWatch: a watch ends by itself when its path
+// is removed or renamed, and it holds no descriptor. On darwin the only error
+// is that the backend has ended, which closed every descriptor. Either way the
+// target is no longer held, which is the only fact the protocol needs.
 func (w *Watcher) drop(path string) {
 	_ = w.remove(path)
 	delete(w.held, path)
@@ -473,6 +481,9 @@ func (w *Watcher) capped(k model.TargetKind, count map[model.TargetKind]int) (De
 // re-arms a replaced target, drops a vanished one, and recounts the budget.
 // It runs BEFORE the read the targets cover.
 //
+// A held directory whose files could not all be watched is tried again. If that
+// fails, the target stays held and Failed says why, for as long as it lasts.
+//
 // An overrun puts held targets into Shed, in shedding order, until the rest
 // fits. Shed targets stay armed for this cycle's read (they were armed before
 // it); the cycle's Release must not keep them. The spine is never shed: if it
@@ -508,6 +519,10 @@ func (w *Watcher) Verify() ArmReport {
 			rep.Held++
 		}
 	}
+	// After the loop, because a target armed again has just been listed.
+	for _, f := range retryScans(w.fsw) {
+		rep.Failed = append(rep.Failed, armProblem(f.path, f.err))
+	}
 
 	cost := w.recount()
 	if w.claim > 0 && cost > w.claim {
@@ -533,9 +548,16 @@ func (w *Watcher) Verify() ArmReport {
 
 // Release releases every held target not in keep. It arms nothing, not even
 // a replacement for a kept target whose identity changed: that re-arm is the
-// next cycle's Verify, before that cycle's read.
+// next cycle's Verify, before that cycle's read. A stopped watcher holds
+// nothing, so there it only forgets every target.
 func (w *Watcher) Release(keep []model.WatchTarget) ArmReport {
 	var rep ArmReport
+	if w.stopped() {
+		rep.Released = len(w.held)
+		rep.degrade(DegradedUnavailable)
+		clear(w.held)
+		return rep
+	}
 	want := map[string]bool{}
 	for _, t := range keep {
 		want[t.Path] = true
@@ -557,37 +579,55 @@ func (w *Watcher) Release(keep []model.WatchTarget) ArmReport {
 	return rep
 }
 
-// closeAndDrain releases the fsnotify watcher and DRAINS its channels until
-// the events channel closes, bounded by closeDrainWait on the Clock.
+// closeAndDrain closes the backend and DRAINS its channels until Close has
+// returned and the events channel is closed, bounded by closeDrainWait on the
+// Clock.
 //
-// The drain is the descriptor release, and it is MEASURED: fsnotify v1.9.0's
-// Close on darwin returns before its reader goroutine has finished, and Close
-// alone in a start/stop loop leaves descriptors behind (20 cycles on a
-// three-record directory moved the lowest free descriptor from 4 to 85, and it
-// settled only to 81). Draining until the channel closes releases every one
-// (G12). It is written over channels, not the watcher, so the bound can be
-// tested against a channel that never closes.
-func closeAndDrain(closeFn func() error, events <-chan fsnotify.Event, errs <-chan error, clock ports.Clock) {
-	_ = closeFn()
+// The channel closes when the backend's reader ends, so after that no goroutine
+// of the backend is left. The drain releases no watched file on any system:
+// that is Close's work (G12). So it waits for both.
+//
+// Close runs on its own goroutine because it can block. On darwin it waits for
+// the goroutine that owns the descriptors, and an open or a listing on a file
+// system that does not answer holds that one up. When the bound ends the wait,
+// this is given up: the descriptors, the backend's goroutines and the one
+// started here are still there when Stop returns. They go as soon as the file
+// system answers, because the owner then finds the request to end and closes
+// everything itself.
+//
+// It is written over channels, not the backend, so the bound can be tested
+// against a channel that never closes.
+func closeAndDrain[E any](closeFn func() error, events <-chan E, errs <-chan error, clock ports.Clock) {
 	bound := clock.NewTimer(closeDrainWait)
 	defer bound.Stop()
-	for {
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		_ = closeFn()
+	}()
+	// A channel that has closed is set to nil, whose case is never chosen.
+	for closing := returned; events != nil || closing != nil; {
 		select {
 		case _, ok := <-events:
 			if !ok {
-				return
+				events = nil
 			}
-		case <-errs:
+		case _, ok := <-errs:
+			if !ok {
+				errs = nil
+			}
+		case <-closing:
+			closing = nil
 		case <-bound.C():
 			return
 		}
 	}
 }
 
-// loop owns the fsnotify channels, the pending set and the one window timer.
+// loop owns the backend's channels, the pending set and the one window timer.
 // Every send to Events is non-blocking: a loop that blocked on a consumer
-// would stop draining fsnotify, and a watcher that stops draining fsnotify
-// goes silent with no error anywhere.
+// would stop draining the backend, and a watcher that stops draining its
+// backend goes silent with no error anywhere.
 //
 // A loss is never silent either. An Event that does not fit is counted, and
 // the count rides on the next Event that does; while it is outstanding the
@@ -642,7 +682,7 @@ func (w *Watcher) loop() {
 		case ev, ok := <-w.fsw.Events:
 			if !ok {
 				disarm()
-				publish(Event{Err: errors.New("watch: the fsnotify event channel closed unexpectedly")})
+				publish(Event{Err: errors.New("watch: the backend's event channel closed unexpectedly")})
 				return
 			}
 			name := filepath.Clean(ev.Name)
@@ -660,7 +700,7 @@ func (w *Watcher) loop() {
 		case err, ok := <-w.fsw.Errors:
 			if !ok {
 				disarm()
-				publish(Event{Err: errors.New("watch: the fsnotify error channel closed unexpectedly")})
+				publish(Event{Err: errors.New("watch: the backend's error channel closed unexpectedly")})
 				return
 			}
 			publish(Event{Err: fmt.Errorf("watch: %w", err)})
