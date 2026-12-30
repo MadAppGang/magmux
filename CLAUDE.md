@@ -1555,9 +1555,13 @@ in normal mode does nothing there. claudish lost 4 of 6 slot launches to it.
   SCROLLBACK (inline), and neither is "no box".** Measured on 2.1.329
   (`s11-overflow-fullscreen`, `s12-overflow-inline`). Fullscreen
   (`CLAUDE_CODE_NO_FLICKER=1`): the box scrolls inside a fixed window whose
-  top rule reads exactly `─── ↑ N more ───` and the `❯` row is hidden;
-  `findBox` takes that rule above continuation rows as a box, a lower rule
-  `─── ↓ M more ───` as rows hidden below, and records `BoxAbove`/`BoxBelow`;
+  top rule reads `─── ↑ N more ───` and the `❯` row is hidden. In a session
+  with an agent (`--agent`) or a name (`-n`) that rule also ends in the agent
+  or session name, `─── ↑ N more ───…─── Explore ─` (`s13-overflow-agent`), and
+  in a narrow pane no dash is left between the two labels
+  (`s14-overflow-agent-narrow`). `findBox` takes that rule above continuation
+  rows as a box, a lower rule `─── ↓ M more ───` (it never carries a name) as
+  rows hidden below, and records `BoxAbove`/`BoxBelow`;
   a labelled rule is measured by its TOTAL `─` count, because in a narrow pane
   the label splits the run. BoxText is the visible window, `BoxShell` is false
   and no placeholder rule applies. A scrolled box is NEVER empty, whatever
