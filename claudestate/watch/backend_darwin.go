@@ -39,6 +39,7 @@ package watch
 // directory is listed again when its names change.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -218,14 +219,21 @@ func retryScans(b *backend) (failed []failedPath) {
 
 // look starts a goroutine that follows links and sends the owner those that lead
 // somewhere now, or fail in another way. It sends an answer without any as well.
-// It uses the paths and nothing of the owner's. Close does not wait for it: a stat
-// that never returns keeps this goroutine and nothing else, and when it returns
-// after the end the goroutine ends too.
+// It uses the paths and nothing of the owner's.
+//
+// While the backend runs, a stat that does not return holds back every other look
+// as well. Close does not wait for it. After Close it keeps only this goroutine,
+// which starts no other stat and ends when the call returns.
 func (b *backend) look(links []string) {
 	stat := b.stat
 	go func() {
 		c := command{looked: true, reply: make(chan error, 1)}
 		for _, path := range links {
+			select {
+			case <-b.done:
+				return
+			default:
+			}
 			if _, _, err := stat(path); err == nil || !leadsNowhere(err) {
 				c.links = append(c.links, path)
 			}
@@ -431,11 +439,18 @@ func (o *owner) add(path string) error {
 	// The directory is registered before it is listed, so a file created
 	// meanwhile is in the listing or in a later event.
 	t.entries = map[string]*watched{}
-	if _, _, err := o.scan(t); err != nil {
-		o.release(path)
-		return err
+	_, _, err = o.scan(t)
+	if _, one := err.(entryError); one {
+		// The others are watched. The next retry tries again, and its caller hears
+		// what still fails: an error here would say that nothing is watched.
+		t.stale = true
+		mark(o.b.stale)
+		return nil
 	}
-	return nil
+	if err != nil {
+		o.release(path)
+	}
+	return err
 }
 
 // release closes what a target opened. A path that is not a target is fine.
@@ -693,10 +708,24 @@ func (o *owner) found(links []string) {
 	<-o.b.looking
 }
 
+// entryError is an error on one entry of a directory. It says nothing about the
+// others.
+type entryError struct{ error }
+
+func (e entryError) Unwrap() error { return e.error }
+
+// ofAll reports an error on one entry that is about the whole directory. Without
+// descriptors no other entry can be opened. And only a directory that may not be
+// searched gives a permission error here: refresh deals with any other.
+func ofAll(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, fs.ErrPermission)
+}
+
 // scan lists a directory target and brings its entries up to date. It returns
-// the paths that changed, those that changed and also failed, and the first error.
-// An error on one entry does not stop the others.
-func (o *owner) scan(t *target) (changed, failed []string, first error) {
+// the paths that changed, those that changed and also failed, and an error. An
+// error on one entry does not stop the others. The first one is returned, as an
+// entryError, unless there is one about the whole directory.
+func (o *owner) scan(t *target) (changed, failed []string, err error) {
 	list, err := os.ReadDir(t.self.path)
 	if err != nil {
 		return nil, nil, err
@@ -711,6 +740,7 @@ func (o *owner) scan(t *target) (changed, failed []string, first error) {
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	var all, one error
 	for _, name := range slices.Compact(names) {
 		path := filepath.Join(t.self.path, name)
 		typ, there := listed[name]
@@ -730,11 +760,15 @@ func (o *owner) scan(t *target) (changed, failed []string, first error) {
 		case was:
 			changed = append(changed, path)
 		}
-		if first == nil {
-			first = err
+		switch {
+		case err == nil:
+		case ofAll(err):
+			all = cmp.Or(all, err)
+		case one == nil:
+			one = entryError{err}
 		}
 	}
-	return changed, failed, first
+	return changed, failed, cmp.Or(all, one)
 }
 
 // refresh makes one entry match what its path names now, and reports whether
@@ -784,12 +818,20 @@ func (o *owner) refresh(t *target, name, path string, link bool) (changed bool, 
 			return true, nil
 		case lerr != nil:
 			return false, lerr
-		case statErr != nil && !leadsNowhere(statErr):
+		}
+		// Something that is a link, or was one when it was listed, can have changed
+		// while it was followed. If a file has its name now, the file is watched
+		// from the next listing on: the directory was registered before it was
+		// listed, so its own event brings one.
+		swap := (link || li.Mode()&fs.ModeSymlink != 0) && (notFollowed(statErr) || notFollowed(err))
+		if statErr != nil && !leadsNowhere(statErr) && !swap {
 			return false, statErr
 		}
 		lost := isLost(li.Mode(), statErr, err)
-		if lost {
+		if lost || swap {
 			err = nil // it is no fault of the directory
+		}
+		if lost {
 			mark(o.b.lost)
 		}
 		if lost && hadFD && old.link && hasName(old.fd) {
@@ -814,7 +856,7 @@ func (o *owner) refresh(t *target, name, path string, link bool) (changed bool, 
 // that succeeded: the file can have gone in between. A permission error of the
 // open does not show that, because the file itself may be unreadable.
 func isLost(mode fs.FileMode, statErr, openErr error) bool {
-	nowhere := statErr != nil || leadsNowhere(openErr) && !errors.Is(openErr, fs.ErrPermission)
+	nowhere := statErr != nil || notFollowed(openErr) || leadsNowhere(openErr) && !errors.Is(openErr, fs.ErrPermission)
 	return nowhere && mode&fs.ModeSymlink != 0
 }
 
@@ -829,6 +871,15 @@ func hasName(fd int) bool {
 			return err == nil && st.Nlink > 0
 		}
 	}
+}
+
+// notFollowed reports EINVAL from a stat or an open. macOS has answered that to a
+// stat of a name that was changing between a symlink, a file and nothing. For an
+// ordinary file it is an error like any other. EINVAL from the registration is not
+// meant: it is about the file that was opened.
+func notFollowed(err error) bool {
+	var p *fs.PathError
+	return errors.As(err, &p) && p.Op != "watch" && errors.Is(p.Err, syscall.EINVAL)
 }
 
 // leadsNowhere reports an error that is about a symlink: following it cannot

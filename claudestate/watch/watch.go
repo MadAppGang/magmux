@@ -360,6 +360,11 @@ func (w *Watcher) drop(path string) {
 // Arm arms targets, within budget. It ARMS ONLY: nothing held is released or
 // re-opened here unless its identity changed. A held target with the same
 // identity counts in Held and costs nothing again.
+//
+// On darwin a directory is armed although one of its entries cannot be looked at.
+// Failed does not say so, because a path in it is not held. The next Verify tries
+// again, and its Failed says what is still wrong. Without descriptors for every
+// entry the directory is not armed.
 func (w *Watcher) Arm(targets []model.WatchTarget) ArmReport {
 	if w.stopped() {
 		return w.unavailable()

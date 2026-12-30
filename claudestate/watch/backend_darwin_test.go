@@ -1147,10 +1147,20 @@ func TestStopDoesNotWaitForALookAtALink(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
+	next := link + ".next" // the look comes to this one after the link
+	symlinkTo(t, file, next)
 	armed := identify(t, dir)
 	w, _ := start(t, roomy)
 	hold, release, began := holdLooks(t, w, link)
+	held, looks := w.fsw.stat, make(chan struct{}, 100)
+	w.fsw.stat = func(path string) (identity, fs.FileInfo, error) {
+		if path == next {
+			looks <- struct{}{}
+		}
+		return held(path)
+	}
 	mustArm(t, w, spine(dir))
+	<-looks // the listing's
 	hold()
 	within(t, "Verify", func() { w.Verify() })
 	within(t, "the look at the link", func() { <-began })
@@ -1171,6 +1181,118 @@ func TestStopDoesNotWaitForALookAtALink(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	})
+	if len(looks) != 0 {
+		t.Error("a look went on to the next link after Stop")
+	}
+}
+
+// statFails is what a stat of path returns when it fails with errno.
+func statFails(path string, errno syscall.Errno) (identity, fs.FileInfo, error) {
+	return identity{}, nil, &fs.PathError{Op: "stat", Path: path, Err: errno}
+}
+
+// WRONG: an Arm that refuses a directory because of one entry. Nothing in it is
+// watched then. And one that says nothing about that entry.
+func TestAnEntryWhoseStatFailsDoesNotFailTheArm(t *testing.T) {
+	for _, errno := range []syscall.Errno{syscall.EIO, syscall.EINVAL} { // no link, so EINVAL is no other case
+		t.Run(errno.Error(), func(t *testing.T) {
+			dir := tempDir(t)
+			paths := recordsIn(t, dir, "1.json", "2.json", "3.json")
+			w, clk := start(t, roomy)
+			works := make(chan struct{})
+			w.fsw.stat = func(path string) (identity, fs.FileInfo, error) {
+				if path == paths[2] {
+					select {
+					case <-works:
+					default:
+						return statFails(path, errno)
+					}
+				}
+				return identityOf(path)
+			}
+			if rep := mustArm(t, w, spine(dir)); rep.Armed != 1 || !w.Holds(dir) {
+				t.Fatalf("Arm: %+v; want the directory armed", rep)
+			}
+			for _, other := range []string{paths[1], paths[3]} {
+				rewrite(t, other, "{}")
+				requireReported(t, w, clk, other)
+			}
+			for i := range 3 {
+				rep := w.Verify()
+				if rep.Held != 1 || len(rep.Failed) != 1 || rep.Failed[0].Path != dir || !contains(rep.Failed[0].Detail, paths[2]) {
+					t.Fatalf("Verify %d: %+v; want %s held, and a problem that names %s", i, rep, dir, paths[2])
+				}
+				if err := noTimerWithin(clk, quietWait); err != nil {
+					t.Fatalf("Verify %d: %v", i, err)
+				}
+			}
+
+			close(works)
+			requireVerify(t, w, clk, dir)
+			requireVerify(t, w, clk)
+			rewrite(t, paths[2], "{}")
+			requireReported(t, w, clk, paths[2])
+		})
+	}
+}
+
+// WRONG: a directory being held that there are not enough descriptors for, because
+// another entry had failed before.
+func TestAnArmWithoutDescriptorsIsRefusedAlsoBesideAnotherFailure(t *testing.T) {
+	dir := tempDir(t)
+	paths := recordsIn(t, dir, "1.json", "2.json", "3.json", "4.json", "5.json", "6.json")
+	files := identify(t, paths...)
+	w, _ := start(t, roomy)
+	w.fsw.stat = func(path string) (identity, fs.FileInfo, error) {
+		if path == paths[1] {
+			return statFails(path, syscall.EIO)
+		}
+		return identityOf(path)
+	}
+	restore := leaveDescriptors(t, 4) // the directory and three of its files
+	rep := w.Arm([]model.WatchTarget{spine(dir)})
+	restore()
+	if rep.Armed != 0 || len(rep.Failed) != 1 || rep.Failed[0].Kind != model.ProblemWatchLimit {
+		t.Fatalf("Arm: %+v; want one watch-limit problem and nothing armed", rep)
+	}
+	requireDescriptors(t, "after the failed Arm", files, 0)
+}
+
+// The same for each error that says so.
+func TestAnAddWithoutDescriptorsKeepsNothing(t *testing.T) {
+	for _, errno := range []syscall.Errno{syscall.EMFILE, syscall.ENFILE} {
+		dir := tempDir(t)
+		recordsIn(t, dir, "1.json", "2.json")
+		o := testOwner(t)
+		o.b.stat = func(path string) (identity, fs.FileInfo, error) { return statFails(path, errno) }
+		if err := o.add(dir); !errors.Is(err, errno) || len(o.targets)+len(o.open) != 0 {
+			t.Errorf("add: %v, %d targets and %d descriptors; want %v and none", err, len(o.targets), len(o.open), errno)
+		}
+	}
+}
+
+// WRONG: a link being a problem because it changed while it was followed.
+func TestALinkThatChangesWhileItIsFollowedIsNoProblem(t *testing.T) {
+	dir, link, file := linkOut(t)
+	one := recordsIn(t, dir, "1.json")[1]
+	w, clk := start(t, roomy)
+	w.fsw.stat = func(path string) (identity, fs.FileInfo, error) {
+		if path == link {
+			w.fsw.stat = identityOf
+			return statFails(path, syscall.EINVAL)
+		}
+		return identityOf(path)
+	}
+	mustArm(t, w, spine(dir))
+	rewrite(t, one, "{}")
+	requireReported(t, w, clk, one)
+	if len(w.fsw.stale) != 0 {
+		t.Error("the directory has to be listed again because of the link")
+	}
+	requireVerify(t, w, clk, dir)
+	requireVerify(t, w, clk)
+	rewrite(t, file, "{}")
+	requireReported(t, w, clk, link)
 }
 
 // WRONG: a link that leads to its file again and cannot be watched, without a
@@ -1477,6 +1599,163 @@ func TestAPassingStatErrorKeepsTheDescriptor(t *testing.T) {
 	if failed := o.retry(); len(failed) != 0 || len(o.names) != 0 || tg.stale {
 		t.Errorf("the retry returned %v and reported %v, stale %v", failed, o.names, tg.stale)
 	}
+	requireTrueMap(t, o)
+}
+
+// The same during a listing. The link keeps its file until a look succeeds, however
+// often it fails in the same way.
+func TestALinkThatChangesWhileItIsFollowedKeepsItsFile(t *testing.T) {
+	dir, link, _ := linkOut(t)
+	o := testOwner(t)
+	if err := o.add(dir); err != nil {
+		t.Fatal(err)
+	}
+	tg := o.targets[dir]
+	fd := tg.entries[filepath.Base(link)].fd
+	o.b.stat = func(path string) (identity, fs.FileInfo, error) { return statFails(path, syscall.EINVAL) }
+	o.rescan(tg)
+	if !slices.Equal(o.names, []string{link}) {
+		t.Errorf("reported %v, want %s", o.names, link)
+	}
+	o.names, o.queued = nil, map[string]bool{}
+	for range 3 {
+		if e := tg.entries[filepath.Base(link)]; !e.lost || e.fd != fd || tg.stale || len(o.errs)+len(o.names) != 0 {
+			t.Fatalf("the entry is %+v, stale %v, reported %v and %v; want a lost link with descriptor %d and nothing wrong", e, tg.stale, o.names, o.errs, fd)
+		}
+		followAgain(t, o)
+	}
+	o.b.stat = identityOf
+	followAgain(t, o)
+	if e := tg.entries[filepath.Base(link)]; e.lost || e.fd != fd || !slices.Equal(o.names, []string{dir}) {
+		t.Fatalf("the entry is %+v and %v was reported, want descriptor %d and %s", e, o.names, fd, dir)
+	}
+	requireTrueMap(t, o)
+}
+
+// An ordinary file is not followed, so the same answer says that something is
+// wrong with it.
+func TestAnInvalidStatOfAnOrdinaryFileIsReportedAtAListing(t *testing.T) {
+	dir := tempDir(t)
+	recordsIn(t, dir, "1.json")
+	o := testOwner(t)
+	if err := o.add(dir); err != nil {
+		t.Fatal(err)
+	}
+	o.b.stat = func(path string) (identity, fs.FileInfo, error) { return statFails(path, syscall.EINVAL) }
+	o.rescan(o.targets[dir])
+	if len(o.errs) != 1 || !errors.Is(o.errs[0], syscall.EINVAL) || !o.targets[dir].stale {
+		t.Errorf("errors %v, stale %v; want one EINVAL and a stale directory", o.errs, o.targets[dir].stale)
+	}
+	requireTrueMap(t, o)
+}
+
+// WRONG: a file staying without a watch because its name was a link's when the
+// owner followed it. The directory was registered before that, whoever asked for
+// the look, so its own event brings a listing that finds the file.
+func TestAFileThatTakesALinksNameWhileItIsFollowedIsWatched(t *testing.T) {
+	add := func(t *testing.T, o *owner, dir string) {
+		t.Helper()
+		if err := o.add(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		look func(t *testing.T, o *owner, dir, file string, swap func()) // the next stat after swap meets the change
+	}{
+		{
+			name: "during an Add",
+			look: func(t *testing.T, o *owner, dir, _ string, swap func()) {
+				swap()
+				add(t, o, dir)
+			},
+		},
+		{
+			name: "during a listing",
+			look: func(t *testing.T, o *owner, dir, _ string, swap func()) {
+				add(t, o, dir)
+				swap()
+				o.rescan(o.targets[dir])
+			},
+		},
+		{
+			name: "during a retry",
+			look: func(t *testing.T, o *owner, dir, _ string, swap func()) {
+				add(t, o, dir)
+				o.targets[dir].stale = true
+				swap()
+				if failed := o.retry(); len(failed) != 0 {
+					t.Fatalf("the retry returned %v", failed)
+				}
+			},
+		},
+		{
+			name: "after a look at lost links",
+			look: func(t *testing.T, o *owner, dir, file string, swap func()) {
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+				add(t, o, dir)
+				rewrite(t, file, "{}")
+				answer := lookAgain(t, o)
+				swap()
+				o.command(answer)
+			},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, link, file := linkOut(t)
+			o := testOwner(t)
+			c.look(t, o, dir, file, func() {
+				o.b.stat = func(path string) (identity, fs.FileInfo, error) {
+					if path != link {
+						return identityOf(path)
+					}
+					o.b.stat = identityOf
+					if err := os.Remove(link); err != nil {
+						t.Error(err)
+					}
+					rewrite(t, link, "{}")
+					return statFails(path, syscall.EINVAL)
+				}
+			})
+			tg := o.targets[dir]
+			if e := tg.entries[filepath.Base(link)]; e == nil || e.fd != noFD || e.lost || tg.stale || len(o.errs) != 0 {
+				t.Fatalf("the entry is %+v, stale %v, errors %v; want one that is not watched yet and nothing wrong", e, tg.stale, o.errs)
+			}
+			o.names, o.queued = nil, map[string]bool{}
+			o.collect(nextBatch(t, o))
+			if e := tg.entries[filepath.Base(link)]; e.fd == noFD || e.lost || e.link || !slices.Equal(o.names, []string{link}) {
+				t.Fatalf("the entry is %+v and %v was reported, want the file watched and %s", e, o.names, link)
+			}
+			requireTrueMap(t, o)
+		})
+	}
+}
+
+// The listing can have seen a file, and a link has its name by the time of the
+// stat.
+func TestALinkThatTakesAFilesNameWhileItIsLookedAtIsLost(t *testing.T) {
+	dir := tempDir(t)
+	one := recordsIn(t, dir, "1.json")[1]
+	file := recordsIn(t, filepath.Join(tempDir(t), "elsewhere"), "real.json")[1]
+	o := testOwner(t)
+	o.b.stat = func(path string) (identity, fs.FileInfo, error) {
+		o.b.stat = identityOf
+		if err := os.Remove(one); err != nil {
+			t.Error(err)
+		}
+		symlinkTo(t, file, one)
+		return statFails(path, syscall.EINVAL)
+	}
+	if err := o.add(dir); err != nil {
+		t.Fatal(err)
+	}
+	if e := o.targets[dir].entries["1.json"]; e == nil || !e.lost {
+		t.Fatalf("the entry is %+v, want a lost link", e)
+	}
+	followAgain(t, o)
+	requireDescriptors(t, "after the next look", identify(t, file), 1)
 	requireTrueMap(t, o)
 }
 
@@ -1949,6 +2228,9 @@ func TestOnlyASymlinkThatLeadsNowhereIsLost(t *testing.T) {
 		{"the file may not be read", nil, syscall.EACCES, false},
 		{"the open may not search, says a second stat", syscall.EACCES, syscall.EACCES, true},
 		{"no descriptors were left", nil, syscall.EMFILE, false},
+		{"the stat met a change", &fs.PathError{Op: "stat", Err: syscall.EINVAL}, nil, true},
+		{"the open met a change", nil, &fs.PathError{Op: "open", Err: syscall.EINVAL}, true},
+		{"the file cannot be registered", nil, &fs.PathError{Op: "watch", Err: syscall.EINVAL}, false},
 	} {
 		if got := isLost(fs.ModeSymlink|0o777, c.statErr, c.open); got != c.link {
 			t.Errorf("%s: a symlink is lost: %v, want %v", c.name, got, c.link)
