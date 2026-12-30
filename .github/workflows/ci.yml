@@ -96,6 +96,65 @@ jobs:
         working-directory: claudestate
         run: go build ./... ./_probe ./_diff && go vet ./... ./_probe ./_diff && go test -race ./...
 
+      # On macOS a watch is an open descriptor. Closed by one thread while
+      # another registers it, close(2) can wait for ever, and nothing can end
+      # that process. The tests above are too short to meet that, so this runs
+      # the watcher as fast as it goes, four cases of 20 s each.
+      #
+      # The test runs in the background. Its output goes to a file, and its exit
+      # status to another once it has ended. Only the files decide: a step that
+      # waited for a stuck process would never end, and a process that does not
+      # end has no status and fails the step.
+      - name: claudestate watch stress
+        if: runner.os == 'macOS'
+        timeout-minutes: 8
+        working-directory: claudestate/watch
+        env:
+          WATCH_STRESS_FOR: 20s
+        run: |
+          bin="$RUNNER_TEMP/watch-stress.test"
+          out="$RUNNER_TEMP/watch-stress.txt"
+          status="$RUNNER_TEMP/watch-stress.status"
+          rm -f "$status"
+          go test -c -tags watchstress -o "$bin" .
+          {
+            code=0
+            "$bin" -test.v -test.run '^TestStress$' || code=$?
+            echo "$code" > "$status"
+          } < /dev/null > "$out" 2>&1 &
+          for _ in $(seq 1 90); do # 3 minutes at most
+            sleep 2
+            if [ -s "$status" ]; then break; fi
+            if grep -qE '^STRESS .*: HUNG ' "$out"; then
+              sleep 2 # for the stacks that follow
+              break
+            fi
+          done
+          head -c 60000 "$out"
+          # First: the test can still end well after the watchdog gave up on it.
+          if grep -qE '^STRESS .*: HUNG ' "$out"; then
+            echo "::error::watch stress: a case hung"
+            exit 1
+          fi
+          if [ ! -s "$status" ]; then
+            echo "::error::watch stress: the test process has not ended"
+            exit 1
+          fi
+          if [ "$(cat "$status")" != 0 ]; then
+            echo "::error::watch stress: the test exited with status $(cat "$status")"
+            exit 1
+          fi
+          for c in stop release replace churn; do
+            if ! grep -qE "^STRESS $c: DONE [0-9]+ cycles$" "$out"; then
+              echo "::error::watch stress: no DONE line for $c"
+              exit 1
+            fi
+          done
+          if ! grep -qx PASS "$out"; then
+            echo "::error::watch stress: the test did not pass"
+            exit 1
+          fi
+
       # The library's dependency pin (internal/audit G10) is only meaningful
       # if go.mod is exactly what tidy writes. The status check also catches a
       # go.sum that tidy CREATED, which git diff alone would not see.

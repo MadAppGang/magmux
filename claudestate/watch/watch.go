@@ -360,6 +360,11 @@ func (w *Watcher) drop(path string) {
 // Arm arms targets, within budget. It ARMS ONLY: nothing held is released or
 // re-opened here unless its identity changed. A held target with the same
 // identity counts in Held and costs nothing again.
+//
+// On darwin a directory is armed although one of its entries cannot be looked at.
+// Failed does not say so, because a path in it is not held. The next Verify tries
+// again, and its Failed says what is still wrong. Without descriptors for every
+// entry the directory is not armed.
 func (w *Watcher) Arm(targets []model.WatchTarget) ArmReport {
 	if w.stopped() {
 		return w.unavailable()
@@ -481,8 +486,19 @@ func (w *Watcher) capped(k model.TargetKind, count map[model.TargetKind]int) (De
 // re-arms a replaced target, drops a vanished one, and recounts the budget.
 // It runs BEFORE the read the targets cover.
 //
-// A held directory whose files could not all be watched is tried again. If that
-// fails, the target stays held and Failed says why, for as long as it lasts.
+// A held directory whose files could not all be watched is tried again, and
+// Verify waits for that. An Event names the directory if anything new was found.
+// If it fails, the target stays held and Failed says why, for as long as it lasts.
+//
+// On darwin a link in a held directory that led nowhere is followed again, and
+// Verify does not wait for that. The look starts after this call, also when an
+// earlier one is still running. One that waits for a file system holds up only the
+// other links that led nowhere. When a link leads to a file now, that file is
+// watched and an Event names the directory, because the file can have been written
+// before. Watching it can wait for the file system like a listing, and then
+// everything here waits. If the file cannot be watched, an Event names the
+// directory once, and the next Verify tries it again, as above. A link that still
+// leads nowhere is no failure.
 //
 // An overrun puts held targets into Shed, in shedding order, until the rest
 // fits. Shed targets stay armed for this cycle's read (they were armed before
@@ -519,7 +535,8 @@ func (w *Watcher) Verify() ArmReport {
 			rep.Held++
 		}
 	}
-	// After the loop, because a target armed again has just been listed.
+	// After the loop, because a target armed again has just been listed and its
+	// links followed.
 	for _, f := range retryScans(w.fsw) {
 		rep.Failed = append(rep.Failed, armProblem(f.path, f.err))
 	}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,31 +212,73 @@ func inDefaultBuild(f file) bool {
 	return false
 }
 
-// buildsOn reports whether a build for goos compiles f on any supported
-// architecture, with cgo or without it. Both rules of the go command apply: the _GOOS and _GOARCH
-// suffixes of the file's name, and its //go:build line.
+// cpuLevels returns the build tags of every CPU level of a supported
+// architecture, one list for each level, as the go command sets them ("go help
+// buildconstraint"). A level includes the ones below it, and v9.N of arm64 also
+// v8.0 to v8.(N+5). GOARM64's lse and crypto options set no tag.
+func cpuLevels(arch string) (levels [][]string) {
+	switch arch {
+	case "amd64":
+		var tags []string
+		for n := 1; n <= 4; n++ {
+			tags = append(tags, fmt.Sprintf("amd64.v%d", n))
+			levels = append(levels, slices.Clone(tags))
+		}
+	case "arm64":
+		upTo := func(major, minor int) (tags []string) {
+			for n := 0; n <= minor; n++ {
+				tags = append(tags, fmt.Sprintf("arm64.v%d.%d", major, n))
+			}
+			return tags
+		}
+		for n := 0; n <= 9; n++ {
+			levels = append(levels, upTo(8, n))
+		}
+		for n := 0; n <= 5; n++ {
+			levels = append(levels, append(upTo(9, n), upTo(8, min(n+5, 9))...))
+		}
+	}
+	return levels
+}
+
+// buildsOn reports whether any build for goos compiles f: on a supported
+// architecture, at one of its CPU levels, with cgo or without it, with the race
+// detector or without it. The CPU of the machine that runs this has no say in
+// it. Both rules of the go command apply: the _GOOS and _GOARCH suffixes of the
+// file's name, and its //go:build line.
 func buildsOn(t *testing.T, f file, goos string) bool {
 	t.Helper()
 	header := "package p\n"
 	if f.Build != nil {
 		header = "//go:build " + f.Build.String() + "\n\n" + header
 	}
-	for _, v := range []struct {
-		arch string
-		cgo  bool
-	}{{"amd64", true}, {"amd64", false}, {"arm64", true}, {"arm64", false}} {
-		ctx := build.Default
-		ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = goos, v.arch, v.cgo, nil
-		// MatchFile reads the build line from here, so a snippet works too.
-		ctx.OpenFile = func(string) (io.ReadCloser, error) {
-			return io.NopCloser(strings.NewReader(header)), nil
+	ctx := build.Default
+	ctx.GOOS = goos
+	// MatchFile reads the build line from here, so a snippet works too.
+	ctx.OpenFile = func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(header)), nil
+	}
+	// The host's list names its own CPU levels beside the toolchain's experiments.
+	var experiments []string
+	for _, tag := range build.Default.ToolTags {
+		if strings.HasPrefix(tag, "goexperiment.") {
+			experiments = append(experiments, tag)
 		}
-		ok, err := ctx.MatchFile(path.Dir(f.Rel), path.Base(f.Rel))
-		if err != nil {
-			t.Fatalf("%s: %v", f.Rel, err)
-		}
-		if ok {
-			return true
+	}
+	for _, ctx.GOARCH = range []string{"amd64", "arm64"} {
+		for _, level := range cpuLevels(ctx.GOARCH) {
+			ctx.ToolTags = append(level, experiments...)
+			for _, ctx.BuildTags = range [][]string{nil, {"race"}} {
+				for _, ctx.CgoEnabled = range []bool{true, false} {
+					ok, err := ctx.MatchFile(path.Dir(f.Rel), path.Base(f.Rel))
+					if err != nil {
+						t.Fatalf("%s: %v", f.Rel, err)
+					}
+					if ok {
+						return true
+					}
+				}
+			}
 		}
 	}
 	return false
