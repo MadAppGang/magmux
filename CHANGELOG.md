@@ -21,10 +21,15 @@ commit subjects and remain on the
   dashes after the label, saw no box, and the send was refused with
   `busy`/`no_input_box`. magmux now reads that rule with or without a name,
   so the whole prompt is typed, verified and submitted as in a session
-  without one. One limit remains: in a pane too narrow for the name's rule,
-  magmux still finds no box while the box is not scrolled, so a send there
-  is still refused. Measured at 40 and 60 columns with a 44-character agent
-  name, and at 24 columns with `Explore`. Recorded on Claude Code 2.1.358.
+  without one. Recorded on Claude Code 2.1.358. Two limits remain, both in
+  narrow panes:
+  - Where the name leaves too few dashes in the rule, magmux finds no box
+    even before it scrolls, so a send there is still refused. Measured at 40
+    and 60 columns with a 44-character agent name, and at 24 columns with
+    `Explore`.
+  - With a name in double-width characters (CJK), a box that scrolls is still
+    not found, so a long prompt stops partway. Seen on drawn rows up to 70
+    columns, not on a real session.
 
 ## [0.20.8] - 2026-12-10
 
